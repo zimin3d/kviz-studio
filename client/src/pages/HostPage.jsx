@@ -69,6 +69,7 @@ export default function HostPage() {
   // Live room state
   const [roomState, setRoomState] = useState(null);
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [selectedJoinOrigin, setSelectedJoinOrigin] = useState(window.location.origin);
   const [copiedLink, setCopiedLink] = useState(false);
   const [toast, setToast] = useState('');
 
@@ -128,18 +129,39 @@ export default function HostPage() {
     };
   }, [authed, roomState?.code]);
 
-  // Generate QR when entering a room
+  // Default QR/invite base URL to LAN IP when opened via localhost
+  useEffect(() => {
+    const isLocalhost =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    if (isLocalhost && serverInfo?.lanUrl) {
+      setSelectedJoinOrigin(serverInfo.lanUrl);
+    } else {
+      setSelectedJoinOrigin(window.location.origin);
+    }
+  }, [serverInfo?.lanUrl]);
+
+  // Close launch modal on Escape
+  useEffect(() => {
+    if (!launchQuiz) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setLaunchQuiz(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [launchQuiz]);
+
+  // Generate QR when entering a room or switching LAN network
   useEffect(() => {
     if (!roomState?.code) {
       setQrDataUrl('');
       return;
     }
-    const inviteUrl = `${window.location.origin}/?room=${roomState.code}`;
+    const inviteUrl = `${selectedJoinOrigin}/?room=${roomState.code}`;
     api
       .getQrCode(inviteUrl)
       .then((res) => setQrDataUrl(res.dataUrl))
       .catch(() => setQrDataUrl(''));
-  }, [roomState?.code]);
+  }, [roomState?.code, selectedJoinOrigin]);
 
   async function refreshDashboard() {
     try {
@@ -212,22 +234,34 @@ export default function HostPage() {
   async function handleCloseRoom() {
     if (!roomState?.code) return;
     if (!window.confirm('Закрыть комнату и отключить участников?')) return;
-    await api.deleteRoom(roomState.code);
-    setRoomState(null);
-    refreshDashboard();
+    try {
+      await api.deleteRoom(roomState.code);
+      setRoomState(null);
+      refreshDashboard();
+    } catch (err) {
+      showToast(err.message || 'Не удалось закрыть комнату');
+    }
   }
 
   async function handleDuplicateQuiz(id) {
-    await api.duplicateQuiz(id);
-    showToast('Копия квиза создана');
-    refreshDashboard();
+    try {
+      await api.duplicateQuiz(id);
+      showToast('Копия квиза создана');
+      refreshDashboard();
+    } catch (err) {
+      showToast(err.message || 'Не удалось создать копию');
+    }
   }
 
   async function handleDeleteQuiz(quiz) {
     if (!window.confirm(`Удалить квиз «${quiz.title}»?`)) return;
-    await api.deleteQuiz(quiz.id);
-    showToast('Квиз удалён');
-    refreshDashboard();
+    try {
+      await api.deleteQuiz(quiz.id);
+      showToast('Квиз удалён');
+      refreshDashboard();
+    } catch (err) {
+      showToast(err.message || 'Не удалось удалить квиз');
+    }
   }
 
   async function handleImportJson(e) {
@@ -254,7 +288,7 @@ export default function HostPage() {
 
   function copyInviteLink() {
     if (!roomState?.code) return;
-    const url = `${window.location.origin}/?room=${roomState.code}`;
+    const url = `${selectedJoinOrigin}/?room=${roomState.code}`;
     navigator.clipboard?.writeText(url);
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2000);
@@ -309,7 +343,7 @@ export default function HostPage() {
           </div>
         </main>
 
-        <footer className="text-center text-xs text-[#626d84]">
+        <footer className="text-center text-xs text-[#8a95ab]">
           PIN задаётся переменной окружения HOST_PIN
         </footer>
       </div>
@@ -321,7 +355,9 @@ export default function HostPage() {
     const { phase, question, stats, leaderboard, settings, questionIndex, totalQuestions } = roomState;
     const isLastQuestion = questionIndex >= totalQuestions - 1;
     const secondsLeft = Math.ceil(displayMs / 1000);
-    const inviteUrl = `${window.location.origin}/?room=${roomState.code}`;
+    const inviteUrl = `${selectedJoinOrigin}/?room=${roomState.code}`;
+    const isLocalhostHost =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 
     return (
       <div className="app-shell flex flex-col">
@@ -453,6 +489,7 @@ export default function HostPage() {
               <button
                 type="button"
                 onClick={handleCloseRoom}
+                aria-label="Закрыть комнату"
                 className="btn-tactile btn-secondary rounded-xl px-3 py-2.5 text-sm text-[#e55353]"
                 title="Закрыть комнату"
               >
@@ -514,13 +551,24 @@ export default function HostPage() {
                     </div>
                   </div>
 
-                  {serverInfo?.lanUrl && window.location.hostname === 'localhost' && (
-                    <p className="text-xs text-[#939db2]">
-                      Для устройств в локальной Wi-Fi сети:{' '}
-                      <span className="text-[#f2efe9]">
-                        {serverInfo.lanUrl}/?room={roomState.code}
-                      </span>
-                    </p>
+                  {isLocalhostHost && serverInfo?.lanUrls?.length > 0 && (
+                    <div className="pt-1 flex flex-wrap items-center gap-2 justify-center sm:justify-start text-xs text-[#a3aec2]">
+                      <span>Адрес для смартфонов (Wi-Fi):</span>
+                      <select
+                        aria-label="Выбор сетевого адреса для QR-кода"
+                        value={selectedJoinOrigin}
+                        onChange={(e) => setSelectedJoinOrigin(e.target.value)}
+                        className="bg-[#131720] border border-[#2c3547] rounded-lg px-2.5 py-1 text-xs text-[#f2efe9]"
+                      >
+                        {serverInfo.lanUrls.map((net) => (
+                          <option key={net.url} value={net.url}>
+                            {net.address} ({net.name}
+                            {net.isVirtual ? ' · вирт.' : ''})
+                          </option>
+                        ))}
+                        <option value={window.location.origin}>localhost (только этот ПК)</option>
+                      </select>
+                    </div>
                   )}
                 </div>
               </div>
@@ -546,7 +594,7 @@ export default function HostPage() {
                     </div>
 
                     {phase === 'QUESTION' && (
-                      <div className="font-display text-xl text-[#f2a93b] flex items-center gap-1.5">
+                      <div className="font-display tabular-nums text-xl text-[#f2a93b] flex items-center gap-1.5">
                         <Clock className="w-5 h-5" />
                         <span>{secondsLeft}с</span>
                       </div>
@@ -1033,7 +1081,15 @@ export default function HostPage() {
 
       {/* Launch Game Modal */}
       {launchQuiz && (
-        <div className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Настройки запуска игры"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLaunchQuiz(null);
+          }}
+          className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+        >
           <div className="surface-panel rounded-3xl p-6 max-w-md w-full space-y-5 animate-stage-in">
             <div className="flex items-start justify-between gap-3">
               <div>

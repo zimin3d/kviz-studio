@@ -38,6 +38,7 @@ async function request(url, options = {}) {
 }
 
 export const api = {
+  getNetworkInfo: () => request('/api/network-info'),
   getRoomInfo: (code) => request(`/api/rooms/${encodeURIComponent(code)}`),
   getRoomQr: (code, origin) =>
     request(

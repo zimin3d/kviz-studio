@@ -83,7 +83,7 @@ if (Test-Path $SrcNode) {
 }
 
 # Update root & helper files (excluding update.ps1 while running, copy via temp if present)
-foreach ($FileName in @('package.json', 'VERSION', 'README-PORTABLE.txt', 'start.bat', 'start-tunnel.bat', 'update.bat')) {
+foreach ($FileName in @('package.json', 'VERSION', 'README-PORTABLE.txt', 'start.bat', 'start-tunnel.bat', 'update.bat', 'allow-firewall.bat')) {
   $SrcFile = Join-Path $SourceRoot $FileName
   if (Test-Path $SrcFile) {
     Copy-Item -Path $SrcFile -Destination (Join-Path $AppDir $FileName) -Force

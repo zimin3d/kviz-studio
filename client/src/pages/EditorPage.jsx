@@ -41,6 +41,7 @@ export default function EditorPage({ quizId }) {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
+  const [isDirty, setIsDirty] = useState(false);
   const [error, setError] = useState('');
 
   const fileInputRef = useRef(null);
@@ -67,6 +68,7 @@ export default function EditorPage({ quizId }) {
   const activeQuestion = questions[selectedIndex] || questions[0];
 
   function updateQuestion(patch) {
+    setIsDirty(true);
     setQuestions((prev) =>
       prev.map((q, idx) => (idx === selectedIndex ? { ...q, ...patch } : q))
     );
@@ -86,12 +88,14 @@ export default function EditorPage({ quizId }) {
   }
 
   function addQuestion() {
+    setIsDirty(true);
     const next = createEmptyQuestion('single');
     setQuestions((prev) => [...prev, next]);
     setSelectedIndex(questions.length);
   }
 
   function duplicateQuestion(idx) {
+    setIsDirty(true);
     const src = questions[idx];
     const copy = {
       ...src,
@@ -109,6 +113,7 @@ export default function EditorPage({ quizId }) {
 
   function removeQuestion(idx) {
     if (questions.length <= 1) return;
+    setIsDirty(true);
     setQuestions((prev) => prev.filter((_, i) => i !== idx));
     setSelectedIndex((cur) => Math.max(0, Math.min(cur, questions.length - 2)));
   }
@@ -116,6 +121,7 @@ export default function EditorPage({ quizId }) {
   function moveQuestion(idx, dir) {
     const target = idx + dir;
     if (target < 0 || target >= questions.length) return;
+    setIsDirty(true);
     setQuestions((prev) => {
       const list = [...prev];
       const [item] = list.splice(idx, 1);
@@ -190,6 +196,7 @@ export default function EditorPage({ quizId }) {
         ? await api.updateQuiz(quizId, cleaned)
         : await api.createQuiz(cleaned);
 
+      setIsDirty(false);
       setSavedNotice('Сохранено');
       setTimeout(() => setSavedNotice(''), 2200);
       if (!quizId && saved?.id) {
@@ -229,7 +236,13 @@ export default function EditorPage({ quizId }) {
           <div className="flex items-center gap-3 flex-1 min-w-[200px]">
             <button
               type="button"
-              onClick={() => navigate('/host')}
+              onClick={() => {
+                if (isDirty && !window.confirm('Есть несохранённые изменения. Выйти без сохранения?')) {
+                  return;
+                }
+                navigate('/host');
+              }}
+              aria-label="Назад к списку квизов"
               className="btn-tactile btn-secondary rounded-xl p-2"
               title="Назад к списку квизов"
             >
@@ -238,7 +251,10 @@ export default function EditorPage({ quizId }) {
             <input
               type="text"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setIsDirty(true);
+              }}
               placeholder="Название квиза"
               className="bg-transparent font-display text-base sm:text-lg focus:outline-none border-b border-transparent focus:border-[#f2a93b] py-1 flex-1 min-w-0"
             />
@@ -266,7 +282,7 @@ export default function EditorPage({ quizId }) {
               className="btn-tactile btn-primary rounded-xl px-4 py-2 text-sm flex items-center gap-1.5 disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
-              {saving ? 'Сохраняем…' : 'Сохранить'}
+              {saving ? 'Сохраняем…' : isDirty ? 'Сохранить *' : 'Сохранить'}
             </button>
           </div>
         </div>
@@ -291,7 +307,10 @@ export default function EditorPage({ quizId }) {
             <textarea
               rows={2}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                setIsDirty(true);
+              }}
               placeholder="Короткое описание для себя (необязательно)"
               className="input-field w-full rounded-xl px-3 py-2 text-sm resize-none"
             />
@@ -316,7 +335,15 @@ export default function EditorPage({ quizId }) {
                 return (
                   <div
                     key={q.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setSelectedIndex(idx)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedIndex(idx);
+                      }
+                    }}
                     className={`rounded-2xl p-3 border cursor-pointer transition-colors ${
                       active
                         ? 'bg-[#242016] border-[#f2a93b]'

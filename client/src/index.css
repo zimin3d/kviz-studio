@@ -7,7 +7,8 @@
   --border-hairline: #2c3547;
   --border-strong: #3d4961;
   --ink-primary: #f2efe9;
-  --ink-muted: #939db2;
+  --ink-muted: #a3aec2;
+  --ink-subtle: #8a95ab;
   --accent-amber: #f2a93b;
   --accent-amber-ink: #17130b;
   --signal-correct: #34c77b;
@@ -40,6 +41,35 @@
   select {
     font-size: 16px;
     font-family: inherit;
+    caret-color: var(--accent-amber);
+  }
+
+  ::selection {
+    background-color: rgba(242, 169, 59, 0.28);
+    color: var(--ink-primary);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-amber);
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #12151c;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #2c3547;
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3d4961;
   }
 
   button,
@@ -119,7 +149,11 @@
 }
 
 .input-field::placeholder {
-  color: #626d84;
+  color: var(--ink-subtle);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 @keyframes stage-in {
@@ -135,4 +169,16 @@
 
 .animate-stage-in {
   animation: stage-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-stage-in {
+    animation: none;
+  }
+  .btn-tactile {
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+  .btn-tactile:active:not(:disabled) {
+    transform: none;
+  }
 }

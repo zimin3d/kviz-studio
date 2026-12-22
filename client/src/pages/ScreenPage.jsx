@@ -70,6 +70,7 @@ export default function ScreenPage() {
   const [activeCode, setActiveCode] = useState('');
   const [screenState, setScreenState] = useState(null);
   const [qrData, setQrData] = useState(null);
+  const [joinOrigin, setJoinOrigin] = useState(window.location.origin);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -144,17 +145,30 @@ export default function ScreenPage() {
     };
   }, [activeCode]);
 
-  // Fetch high-res QR code whenever room changes
+  // Resolve LAN origin automatically when opened via localhost
+  useEffect(() => {
+    const isLocalhost =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    if (!isLocalhost) return;
+    api
+      .getNetworkInfo()
+      .then((info) => {
+        if (info?.lanUrl) setJoinOrigin(info.lanUrl);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Fetch high-res QR code whenever room or joinOrigin changes
   useEffect(() => {
     if (!activeCode) {
       setQrData(null);
       return;
     }
     api
-      .getRoomQr(activeCode, window.location.origin)
+      .getRoomQr(activeCode, joinOrigin)
       .then((res) => setQrData(res))
       .catch(() => setQrData(null));
-  }, [activeCode]);
+  }, [activeCode, joinOrigin]);
 
   // Sound cues on phase transitions & final 5-second countdown
   useEffect(() => {
@@ -284,7 +298,7 @@ export default function ScreenPage() {
           </div>
         </main>
 
-        <footer className="text-center text-sm text-[#626d84]">
+        <footer className="text-center text-sm text-[#8a95ab]">
           Совет: нажмите F11 или кнопку полного экрана в правом верхнем углу после входа
         </footer>
       </div>
@@ -309,7 +323,13 @@ export default function ScreenPage() {
       ? Math.max(0, Math.min(100, (displayMs / screenState.timeLimitMs) * 100))
       : 0;
   const isLowTime = phase === 'QUESTION' && secondsLeft <= 5 && !screenState.isPaused;
-  const hostDisplay = window.location.host;
+  const hostDisplay = (() => {
+    try {
+      return new URL(joinOrigin).host;
+    } catch {
+      return window.location.host;
+    }
+  })();
 
   const isTeamMode = settings.mode === 'team';
   const rankingList = isTeamMode ? leaderboard.teams : leaderboard.players;
@@ -350,10 +370,11 @@ export default function ScreenPage() {
             <button
               type="button"
               onClick={toggleSound}
+              aria-label={soundEnabled ? 'Выключить звуковые сигналы' : 'Включить звуковые сигналы'}
               className={`btn-tactile rounded-xl px-3 py-2 border text-xs flex items-center gap-1.5 ${
                 soundEnabled
                   ? 'bg-[#252016] border-[#f2a93b]/60 text-[#f2a93b]'
-                  : 'surface-panel text-[#939db2]'
+                  : 'surface-panel text-[#a3aec2]'
               }`}
               title={soundEnabled ? 'Выключить звуковые сигналы' : 'Включить звуковые сигналы'}
             >
@@ -364,7 +385,8 @@ export default function ScreenPage() {
             <button
               type="button"
               onClick={toggleFullscreen}
-              className="btn-tactile surface-panel rounded-xl p-2 text-[#939db2]"
+              aria-label={isFullscreen ? 'Выйти из полноэкранного режима' : 'Открыть на весь экран'}
+              className="btn-tactile surface-panel rounded-xl p-2 text-[#a3aec2]"
               title="На весь экран"
             >
               {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -541,7 +563,7 @@ export default function ScreenPage() {
 
                 {phase === 'QUESTION' && (
                   <div
-                    className={`font-display text-3xl xl:text-4xl px-6 py-2.5 rounded-2xl flex items-center gap-2.5 border ${
+                    className={`font-display tabular-nums text-3xl xl:text-4xl px-6 py-2.5 rounded-2xl flex items-center gap-2.5 border ${
                       screenState.isPaused
                         ? 'bg-[#232a38] border-[#3d4961] text-[#939db2]'
                         : isLowTime

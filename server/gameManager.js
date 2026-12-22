@@ -12,6 +12,11 @@ const TEAM_COLORS = [
   '#A3E635'
 ];
 
+const MAX_PLAYERS_PER_ROOM = 200;
+const MAX_TEAMS_PER_ROOM = 50;
+const MAX_TEXT_ANSWER_LEN = 200;
+const FINISHED_ROOM_TTL_MS = 6 * 60 * 60 * 1000;
+
 function normalizeText(value) {
   return String(value || '')
     .trim()
@@ -32,6 +37,19 @@ export class GameManager {
   constructor(io) {
     this.io = io;
     this.rooms = new Map();
+    this.cleanupInterval = setInterval(() => this.cleanupStaleRooms(), 15 * 60 * 1000);
+    this.cleanupInterval.unref?.();
+  }
+
+  cleanupStaleRooms() {
+    const now = Date.now();
+    for (const [code, room] of this.rooms.entries()) {
+      const age = now - (room.finishedAt || room.createdAt);
+      if (room.phase === 'FINISHED' && age > FINISHED_ROOM_TTL_MS) {
+        this.clearTimer(room);
+        this.rooms.delete(code);
+      }
+    }
   }
 
   createRoom(quiz, settings = {}) {
@@ -126,18 +144,25 @@ export class GameManager {
     );
     if (existing) return existing.id;
 
+    if (room.teams.size >= MAX_TEAMS_PER_ROOM) {
+      throw new Error('Достигнут лимит количества команд в комнате');
+    }
+
     const id = crypto.randomUUID();
     const color = TEAM_COLORS[room.teams.size % TEAM_COLORS.length];
     room.teams.set(id, { id, name: cleanName, color });
     return id;
   }
 
-  joinPlayer(code, { playerId, name, teamId, newTeamName, socketId }) {
+  joinPlayer(code, { playerId, secretToken, name, teamId, newTeamName, socketId }) {
     const room = this.getRoom(code);
     if (!room) throw new Error('Комната с таким кодом не найдена');
 
     if (playerId && room.players.has(playerId)) {
       const existing = room.players.get(playerId);
+      if (!secretToken || existing.secretToken !== secretToken) {
+        throw new Error('Недействительный токен сессии — войдите в комнату заново');
+      }
       existing.socketId = socketId;
       existing.connected = true;
       this.broadcastState(room);
@@ -148,14 +173,20 @@ export class GameManager {
       throw new Error('Эта игра уже завершена');
     }
 
+    if (room.players.size >= MAX_PLAYERS_PER_ROOM) {
+      throw new Error('Комната заполнена');
+    }
+
     const cleanName = String(name || '').trim().slice(0, 32);
     if (!cleanName) throw new Error('Введите ваше имя');
 
     const resolvedTeamId = this.ensureTeam(room, { teamId, newTeamName });
-    const newId = playerId || crypto.randomUUID();
+    const newId = crypto.randomUUID();
+    const newSecret = crypto.randomBytes(24).toString('hex');
 
     const player = {
       id: newId,
+      secretToken: newSecret,
       name: cleanName,
       teamId: resolvedTeamId,
       socketId,
@@ -295,6 +326,7 @@ export class GameManager {
     if (!room) return;
     this.clearTimer(room);
     room.phase = 'FINISHED';
+    room.finishedAt = Date.now();
 
     if (!room.historySaved) {
       room.historySaved = true;
@@ -355,17 +387,32 @@ export class GameManager {
     const question = room.quiz.questions[room.questionIndex];
     if (!question) return;
 
+    let sanitizedValue = value;
+    if (question.type === 'single') {
+      const idx = Number(value);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= question.options.length) return;
+      sanitizedValue = idx;
+    } else if (question.type === 'multiple') {
+      if (!Array.isArray(value)) return;
+      sanitizedValue = [...new Set(value.map(Number))].filter(
+        (idx) => Number.isInteger(idx) && idx >= 0 && idx < question.options.length
+      );
+    } else if (question.type === 'text') {
+      sanitizedValue = String(value || '').trim().slice(0, MAX_TEXT_ANSWER_LEN);
+      if (!sanitizedValue) return;
+    }
+
     const currentRemaining = Math.max(
       0,
       room.timeRemainingMs - (Date.now() - room.questionStartedAt)
     );
     const elapsedMs = Math.max(0, room.timeLimitMs - currentRemaining);
 
-    const isCorrect = this.evaluateAnswer(question, value);
+    const isCorrect = this.evaluateAnswer(question, sanitizedValue);
     const pointsEarned = this.computePoints(room, question, isCorrect, elapsedMs);
 
     player.answers[question.id] = {
-      value,
+      value: sanitizedValue,
       submittedAt: Date.now(),
       elapsedMs,
       isCorrect,

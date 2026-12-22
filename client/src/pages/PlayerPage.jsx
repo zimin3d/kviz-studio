@@ -85,12 +85,17 @@ export default function PlayerPage() {
     const urlRoom = (params.get('room') || '').trim();
     const saved = loadSession();
 
-    if (saved?.code && saved?.playerId && (!urlRoom || urlRoom === saved.code)) {
+    if (saved?.code && saved?.playerId && saved?.secretToken && (!urlRoom || urlRoom === saved.code)) {
       const socket = getSocket();
       setLoading(true);
       socket.emit(
         'player:join',
-        { code: saved.code, playerId: saved.playerId, name: saved.name },
+        {
+          code: saved.code,
+          playerId: saved.playerId,
+          secretToken: saved.secretToken,
+          name: saved.name
+        },
         (res) => {
           setLoading(false);
           if (res?.ok) {
@@ -141,10 +146,15 @@ export default function PlayerPage() {
     const onConnect = () => {
       setConnected(true);
       const saved = loadSession();
-      if (saved?.code && saved?.playerId) {
+      if (saved?.code && saved?.playerId && saved?.secretToken) {
         socket.emit(
           'player:join',
-          { code: saved.code, playerId: saved.playerId, name: saved.name },
+          {
+            code: saved.code,
+            playerId: saved.playerId,
+            secretToken: saved.secretToken,
+            name: saved.name
+          },
           (res) => {
             if (res?.ok) {
               setGameState(res.state);
@@ -227,7 +237,12 @@ export default function PlayerPage() {
         }
         setPlayerId(res.playerId);
         setGameState(res.state);
-        saveSession({ code: roomCode, playerId: res.playerId, name: name.trim() });
+        saveSession({
+          code: roomCode,
+          playerId: res.playerId,
+          secretToken: res.secretToken,
+          name: name.trim()
+        });
         setStep('game');
       }
     );
@@ -461,7 +476,7 @@ export default function PlayerPage() {
           )}
         </main>
 
-        <footer className="text-center text-xs text-[#626d84]">
+        <footer className="text-center text-xs text-[#8a95ab]">
           Работает прямо в браузере смартфона
         </footer>
       </div>
@@ -507,9 +522,9 @@ export default function PlayerPage() {
           <div className="flex items-center gap-3 shrink-0">
             {phase === 'QUESTION' && (
               <div
-                className={`font-display text-base px-3 py-1 rounded-xl flex items-center gap-1.5 ${
+                className={`font-display tabular-nums text-base px-3 py-1 rounded-xl flex items-center gap-1.5 ${
                   gameState.isPaused
-                    ? 'bg-[#232a38] text-[#939db2]'
+                    ? 'bg-[#232a38] text-[#a3aec2]'
                     : isLowTime
                       ? 'bg-[#e55353]/20 text-[#e55353]'
                       : 'bg-[#1a1f29] text-[#f2a93b]'
@@ -521,8 +536,8 @@ export default function PlayerPage() {
             )}
 
             <div className="text-right">
-              <div className="font-display text-sm text-[#f2efe9]">{me?.score ?? 0}</div>
-              <div className="text-[10px] text-[#939db2]">очков</div>
+              <div className="font-display tabular-nums text-sm text-[#f2efe9]">{me?.score ?? 0}</div>
+              <div className="text-[10px] text-[#a3aec2]">очков</div>
             </div>
           </div>
         </div>

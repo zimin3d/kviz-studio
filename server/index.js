@@ -31,35 +31,165 @@ const io = new SocketIOServer(server, {
 
 const gameManager = new GameManager(io);
 
+app.set('trust proxy', 1);
 app.use(cors());
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  next();
+});
 app.use(express.json({ limit: '5mb' }));
-app.use('/uploads', express.static(UPLOADS_DIR));
+app.use(
+  '/uploads',
+  (_req, res, next) => {
+    res.setHeader('Content-Security-Policy', "default-src 'none'");
+    next();
+  },
+  express.static(UPLOADS_DIR)
+);
 
-function getLocalNetworkUrl(port) {
+const VIRTUAL_IFACE_RE =
+  /(vethernet|wsl|docker|virtualbox|vmware|hyper-v|vbox|tailscale|zerotier|hamachi|tun|tap|wg\d|loopback)/i;
+
+function getLocalNetworkAddresses(port) {
   const nets = os.networkInterfaces();
-  for (const name of Object.keys(nets)) {
-    for (const net of nets[name] || []) {
-      if (net.family === 'IPv4' && !net.internal) {
-        return `http://${net.address}:${port}`;
-      }
+  const candidates = [];
+
+  for (const [name, addrs] of Object.entries(nets)) {
+    for (const net of addrs || []) {
+      if (net.family !== 'IPv4' || net.internal) continue;
+      if (net.address.startsWith('169.254.')) continue; // link-local APIPA
+
+      const isVirtual = VIRTUAL_IFACE_RE.test(name);
+      let score = 0;
+      if (!isVirtual) score += 100;
+      if (net.address.startsWith('192.168.')) score += 40;
+      else if (net.address.startsWith('10.')) score += 30;
+      else if (/^172\.(1[6-9]|2\d|3[01])\./.test(net.address)) score += 10;
+      if (/(wi-fi|wifi|wlan|беспровод|ethernet|en0|eth0)/i.test(name)) score += 20;
+
+      candidates.push({
+        name,
+        address: net.address,
+        url: `http://${net.address}:${port}`,
+        isVirtual,
+        score
+      });
     }
   }
-  return `http://localhost:${port}`;
+
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates;
+}
+
+function getLocalNetworkUrl(port) {
+  const list = getLocalNetworkAddresses(port);
+  return list[0]?.url || `http://localhost:${port}`;
+}
+
+function isPinValid(candidate) {
+  const a = Buffer.from(String(candidate || '').trim());
+  const b = Buffer.from(HOST_PIN);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+// In-memory brute-force protection for Host PIN
+const PIN_MAX_FAILS = 5;
+const PIN_LOCK_MS = 5 * 60 * 1000;
+const pinAttempts = new Map();
+
+function getClientIp(reqOrSocket) {
+  return (
+    reqOrSocket.ip ||
+    reqOrSocket.handshake?.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ||
+    reqOrSocket.handshake?.address ||
+    reqOrSocket.socket?.remoteAddress ||
+    'unknown'
+  );
+}
+
+function checkPinRateLimit(ip) {
+  const rec = pinAttempts.get(ip);
+  if (!rec) return { allowed: true };
+  if (rec.blockedUntil && Date.now() < rec.blockedUntil) {
+    const secs = Math.ceil((rec.blockedUntil - Date.now()) / 1000);
+    return { allowed: false, retryAfterSec: secs };
+  }
+  if (rec.blockedUntil && Date.now() >= rec.blockedUntil) {
+    pinAttempts.delete(ip);
+  }
+  return { allowed: true };
+}
+
+function recordPinFailure(ip) {
+  const rec = pinAttempts.get(ip) || { fails: 0, blockedUntil: 0 };
+  rec.fails += 1;
+  if (rec.fails >= PIN_MAX_FAILS) {
+    rec.blockedUntil = Date.now() + PIN_LOCK_MS;
+  }
+  pinAttempts.set(ip, rec);
+}
+
+function clearPinFailures(ip) {
+  pinAttempts.delete(ip);
 }
 
 function requireHostAuth(req, res, next) {
-  const pin = String(req.headers['x-host-pin'] || '').trim();
-  if (pin !== HOST_PIN) {
+  const ip = getClientIp(req);
+  const limit = checkPinRateLimit(ip);
+  if (!limit.allowed) {
+    return res
+      .status(429)
+      .json({ error: `Слишком много неверных попыток. Повторите через ${limit.retryAfterSec} с.` });
+  }
+  const pin = req.headers['x-host-pin'];
+  if (!isPinValid(pin)) {
+    recordPinFailure(ip);
     return res.status(401).json({ error: 'Неверный PIN ведущего' });
   }
+  clearPinFailures(ip);
   next();
 }
+
+function resolveSafeJoinBaseUrl(req, requestedOrigin) {
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+  const defaultOrigin = `${proto}://${req.get('host')}`;
+  if (!requestedOrigin) return defaultOrigin;
+
+  try {
+    const parsed = new URL(String(requestedOrigin));
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return defaultOrigin;
+    }
+    const allowedHosts = new Set([
+      req.hostname,
+      'localhost',
+      '127.0.0.1',
+      ...getLocalNetworkAddresses(PORT).map((a) => a.address)
+    ]);
+    if (!allowedHosts.has(parsed.hostname)) {
+      return defaultOrigin;
+    }
+    return parsed.origin;
+  } catch {
+    return defaultOrigin;
+  }
+}
+
+const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname || '').toLowerCase() || '.png';
-    const safeExt = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext) ? ext : '.png';
+    const extByMime = {
+      'image/png': '.png',
+      'image/jpeg': '.jpg',
+      'image/webp': '.webp',
+      'image/gif': '.gif'
+    };
+    const safeExt = extByMime[file.mimetype] || '.png';
     cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${safeExt}`);
   }
 });
@@ -68,10 +198,10 @@ const upload = multer({
   storage,
   limits: { fileSize: 8 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype && file.mimetype.startsWith('image/')) {
+    if (file.mimetype && ALLOWED_IMAGE_MIMES.has(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('Разрешены только изображения'));
+      cb(new Error('Разрешены только PNG, JPEG, WebP и GIF'));
     }
   }
 });
@@ -79,6 +209,21 @@ const upload = multer({
 // Public endpoints
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, time: Date.now() });
+});
+
+app.get('/api/network-info', (req, res) => {
+  const addresses = getLocalNetworkAddresses(PORT);
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+  res.json({
+    origin: `${proto}://${req.get('host')}`,
+    lanUrl: addresses[0]?.url || `${proto}://${req.get('host')}`,
+    lanUrls: addresses.map((a) => ({
+      name: a.name,
+      address: a.address,
+      url: a.url,
+      isVirtual: a.isVirtual
+    }))
+  });
 });
 
 app.get('/api/rooms/:code', (req, res) => {
@@ -90,8 +235,7 @@ app.get('/api/rooms/:code', (req, res) => {
 app.get('/api/rooms/:code/qr', async (req, res) => {
   const room = gameManager.getRoom(req.params.code);
   if (!room) return res.status(404).json({ error: 'Комната не найдена' });
-  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
-  const base = String(req.query.origin || `${proto}://${req.get('host')}`).replace(/\/+$/, '');
+  const base = resolveSafeJoinBaseUrl(req, req.query.origin).replace(/\/+$/, '');
   const joinUrl = `${base}/?room=${room.code}`;
   try {
     const dataUrl = await QRCode.toDataURL(joinUrl, {
@@ -109,27 +253,45 @@ app.get('/api/rooms/:code/qr', async (req, res) => {
 });
 
 app.post('/api/host/verify', (req, res) => {
-  const pin = String(req.body?.pin || '').trim();
-  if (pin !== HOST_PIN) {
+  const ip = getClientIp(req);
+  const limit = checkPinRateLimit(ip);
+  if (!limit.allowed) {
+    return res
+      .status(429)
+      .json({ error: `Слишком много неверных попыток. Повторите через ${limit.retryAfterSec} с.` });
+  }
+  if (!isPinValid(req.body?.pin)) {
+    recordPinFailure(ip);
     return res.status(401).json({ error: 'Неверный PIN-код' });
   }
+  clearPinFailures(ip);
   res.json({ ok: true });
 });
 
 // Host-protected endpoints
 app.get('/api/host/server-info', requireHostAuth, (req, res) => {
-  const origin = req.headers.origin || `${req.protocol}://${req.get('host')}`;
+  const addresses = getLocalNetworkAddresses(PORT);
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
   res.json({
-    origin,
-    lanUrl: getLocalNetworkUrl(PORT)
+    origin: req.headers.origin || `${proto}://${req.get('host')}`,
+    lanUrl: addresses[0]?.url || `${proto}://${req.get('host')}`,
+    lanUrls: addresses.map((a) => ({
+      name: a.name,
+      address: a.address,
+      url: a.url,
+      isVirtual: a.isVirtual
+    }))
   });
 });
 
 app.get('/api/host/qr', requireHostAuth, async (req, res) => {
-  const url = String(req.query.url || '').trim();
-  if (!url) return res.status(400).json({ error: 'URL обязателен' });
+  const rawUrl = String(req.query.url || '').trim();
+  if (!rawUrl) return res.status(400).json({ error: 'URL обязателен' });
   try {
-    const dataUrl = await QRCode.toDataURL(url, {
+    const parsed = new URL(rawUrl);
+    const safeOrigin = resolveSafeJoinBaseUrl(req, parsed.origin);
+    const safeUrl = `${safeOrigin}${parsed.pathname}${parsed.search}`;
+    const dataUrl = await QRCode.toDataURL(safeUrl, {
       margin: 2,
       width: 280,
       color: {
@@ -137,7 +299,7 @@ app.get('/api/host/qr', requireHostAuth, async (req, res) => {
         light: '#F2EFE9'
       }
     });
-    res.json({ dataUrl });
+    res.json({ dataUrl, url: safeUrl });
   } catch {
     res.status(500).json({ error: 'Не удалось сгенерировать QR-код' });
   }
@@ -218,9 +380,10 @@ io.on('connection', (socket) => {
   // Player joins or reconnects to room
   socket.on('player:join', (payload, cb) => {
     try {
-      const { code, playerId, name, teamId, newTeamName } = payload || {};
+      const { code, playerId, secretToken, name, teamId, newTeamName } = payload || {};
       const { room, player } = gameManager.joinPlayer(code, {
         playerId,
+        secretToken,
         name,
         teamId,
         newTeamName,
@@ -234,6 +397,7 @@ io.on('connection', (socket) => {
       cb?.({
         ok: true,
         playerId: player.id,
+        secretToken: player.secretToken,
         state: gameManager.buildPlayerState(room, player.id)
       });
     } catch (err) {
@@ -241,9 +405,12 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('player:answer', ({ code, playerId, value }, cb) => {
+  socket.on('player:answer', ({ value } = {}, cb) => {
+    if (socket.data.role !== 'player' || !socket.data.roomCode || !socket.data.playerId) {
+      return cb?.({ ok: false, error: 'Сессия игрока не найдена' });
+    }
     try {
-      gameManager.submitAnswer(code, playerId, value);
+      gameManager.submitAnswer(socket.data.roomCode, socket.data.playerId, value);
       cb?.({ ok: true });
     } catch (err) {
       cb?.({ ok: false, error: err.message });
@@ -265,9 +432,19 @@ io.on('connection', (socket) => {
 
   // Host attaches to a room
   socket.on('host:join', ({ code, pin }, cb) => {
-    if (String(pin || '').trim() !== HOST_PIN) {
+    const ip = getClientIp(socket);
+    const limit = checkPinRateLimit(ip);
+    if (!limit.allowed) {
+      return cb?.({
+        ok: false,
+        error: `Слишком много неверных попыток. Повторите через ${limit.retryAfterSec} с.`
+      });
+    }
+    if (!isPinValid(pin)) {
+      recordPinFailure(ip);
       return cb?.({ ok: false, error: 'Неверный PIN ведущего' });
     }
+    clearPinFailures(ip);
     const room = gameManager.getRoom(code);
     if (!room) return cb?.({ ok: false, error: 'Комната не найдена' });
 

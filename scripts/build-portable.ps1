@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Version = 'v1.1.0'
+  [string]$Version = 'v1.2.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,6 +69,7 @@ Copy-Item -Path (Join-Path $RootDir 'package.json') -Destination (Join-Path $Sta
 Copy-Item -Path (Join-Path $RootDir 'portable\start.bat') -Destination (Join-Path $StageRoot 'start.bat') -Force
 Copy-Item -Path (Join-Path $RootDir 'portable\start-tunnel.bat') -Destination (Join-Path $StageRoot 'start-tunnel.bat') -Force
 Copy-Item -Path (Join-Path $RootDir 'portable\update.bat') -Destination (Join-Path $StageRoot 'update.bat') -Force
+Copy-Item -Path (Join-Path $RootDir 'portable\allow-firewall.bat') -Destination (Join-Path $StageRoot 'allow-firewall.bat') -Force
 Copy-Item -Path (Join-Path $RootDir 'portable\README-PORTABLE.txt') -Destination (Join-Path $StageRoot 'README-PORTABLE.txt') -Force
 Copy-Item -Path (Join-Path $RootDir 'portable\config.env.example') -Destination (Join-Path $StageRoot 'config.env') -Force
 Copy-Item -Path (Join-Path $RootDir 'portable\config.env.example') -Destination (Join-Path $StageRoot 'portable\config.env.example') -Force
