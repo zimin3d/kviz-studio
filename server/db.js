@@ -1,0 +1,285 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+
+const ROOT_DIR = path.resolve(import.meta.dirname, '..');
+const DATA_DIR = path.join(ROOT_DIR, 'data');
+export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+const db = new DatabaseSync(path.join(DATA_DIR, 'kviz.sqlite'));
+db.exec('PRAGMA foreign_keys = ON;');
+db.exec('PRAGMA journal_mode = WAL;');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS quizzes (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS questions (
+    id TEXT PRIMARY KEY,
+    quiz_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    text TEXT NOT NULL,
+    image_url TEXT NOT NULL DEFAULT '',
+    options_json TEXT NOT NULL,
+    correct_json TEXT NOT NULL,
+    explanation TEXT NOT NULL DEFAULT '',
+    time_limit INTEGER NOT NULL DEFAULT 30,
+    points INTEGER NOT NULL DEFAULT 100,
+    FOREIGN KEY (quiz_id) REFERENCES quizzes(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS game_history (
+    id TEXT PRIMARY KEY,
+    quiz_id TEXT,
+    quiz_title TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    team_scoring TEXT NOT NULL,
+    finished_at INTEGER NOT NULL,
+    results_json TEXT NOT NULL
+  );
+`);
+
+function parseJsonSafe(str, fallback) {
+  try {
+    return JSON.parse(str);
+  } catch {
+    return fallback;
+  }
+}
+
+export function listQuizzes() {
+  const rows = db
+    .prepare(
+      `SELECT q.id, q.title, q.description, q.created_at, q.updated_at,
+              COUNT(qs.id) AS question_count
+       FROM quizzes q
+       LEFT JOIN questions qs ON qs.quiz_id = q.id
+       GROUP BY q.id
+       ORDER BY q.updated_at DESC`
+    )
+    .all();
+
+  return rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    description: r.description,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    questionCount: r.question_count
+  }));
+}
+
+export function getQuiz(id) {
+  const quiz = db
+    .prepare('SELECT id, title, description, created_at, updated_at FROM quizzes WHERE id = ?')
+    .get(id);
+
+  if (!quiz) return null;
+
+  const questions = db
+    .prepare(
+      `SELECT id, position, type, text, image_url, options_json, correct_json, explanation, time_limit, points
+       FROM questions
+       WHERE quiz_id = ?
+       ORDER BY position ASC`
+    )
+    .all(id)
+    .map((row) => ({
+      id: row.id,
+      type: row.type,
+      text: row.text,
+      imageUrl: row.image_url,
+      options: parseJsonSafe(row.options_json, []),
+      correct: parseJsonSafe(row.correct_json, []),
+      explanation: row.explanation,
+      timeLimit: row.time_limit,
+      points: row.points
+    }));
+
+  return {
+    id: quiz.id,
+    title: quiz.title,
+    description: quiz.description,
+    createdAt: quiz.created_at,
+    updatedAt: quiz.updated_at,
+    questions
+  };
+}
+
+export function saveQuiz(payload) {
+  const now = Date.now();
+  const id = payload.id && typeof payload.id === 'string' ? payload.id : crypto.randomUUID();
+  const title = (payload.title || 'Новый квиз').trim();
+  const description = (payload.description || '').trim();
+  const questions = Array.isArray(payload.questions) ? payload.questions : [];
+
+  const existing = db.prepare('SELECT id, created_at FROM quizzes WHERE id = ?').get(id);
+
+  db.exec('BEGIN');
+  try {
+    if (existing) {
+      db.prepare('UPDATE quizzes SET title = ?, description = ?, updated_at = ? WHERE id = ?').run(
+        title,
+        description,
+        now,
+        id
+      );
+      db.prepare('DELETE FROM questions WHERE quiz_id = ?').run(id);
+    } else {
+      db.prepare(
+        'INSERT INTO quizzes (id, title, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)'
+      ).run(id, title, description, now, now);
+    }
+
+    const insertQ = db.prepare(
+      `INSERT INTO questions
+        (id, quiz_id, position, type, text, image_url, options_json, correct_json, explanation, time_limit, points)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    questions.forEach((q, idx) => {
+      const qId = q.id && typeof q.id === 'string' ? q.id : crypto.randomUUID();
+      const type = ['single', 'multiple', 'text'].includes(q.type) ? q.type : 'single';
+      const options = Array.isArray(q.options) ? q.options : [];
+      const correct = Array.isArray(q.correct) ? q.correct : [];
+      const timeLimit = Math.max(5, Math.min(300, Number(q.timeLimit) || 30));
+      const points = Math.max(10, Math.min(10000, Number(q.points) || 100));
+
+      insertQ.run(
+        qId,
+        id,
+        idx,
+        type,
+        (q.text || '').trim(),
+        (q.imageUrl || '').trim(),
+        JSON.stringify(options),
+        JSON.stringify(correct),
+        (q.explanation || '').trim(),
+        timeLimit,
+        points
+      );
+    });
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  return getQuiz(id);
+}
+
+export function duplicateQuiz(id) {
+  const source = getQuiz(id);
+  if (!source) return null;
+
+  return saveQuiz({
+    title: `${source.title} (копия)`,
+    description: source.description,
+    questions: source.questions.map((q) => ({
+      ...q,
+      id: crypto.randomUUID()
+    }))
+  });
+}
+
+export function deleteQuiz(id) {
+  const result = db.prepare('DELETE FROM quizzes WHERE id = ?').run(id);
+  return result.changes > 0;
+}
+
+export function saveGameHistory(record) {
+  const id = crypto.randomUUID();
+  db.prepare(
+    `INSERT INTO game_history (id, quiz_id, quiz_title, mode, team_scoring, finished_at, results_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    record.quizId || null,
+    record.quizTitle,
+    record.mode,
+    record.teamScoring,
+    record.finishedAt || Date.now(),
+    JSON.stringify(record.results)
+  );
+  return id;
+}
+
+export function listGameHistory(limit = 20) {
+  return db
+    .prepare(
+      `SELECT id, quiz_id, quiz_title, mode, team_scoring, finished_at, results_json
+       FROM game_history
+       ORDER BY finished_at DESC
+       LIMIT ?`
+    )
+    .all(limit)
+    .map((r) => ({
+      id: r.id,
+      quizId: r.quiz_id,
+      quizTitle: r.quiz_title,
+      mode: r.mode,
+      teamScoring: r.team_scoring,
+      finishedAt: r.finished_at,
+      results: parseJsonSafe(r.results_json, {})
+    }));
+}
+
+function seedDemoQuizIfEmpty() {
+  const count = db.prepare('SELECT COUNT(*) AS c FROM quizzes').get().c;
+  if (count > 0) return;
+
+  saveQuiz({
+    title: 'Вечерняя разминка',
+    description: 'Короткий демонстрационный квиз на 4 вопроса: выбор одного, нескольких и текстовый ввод.',
+    questions: [
+      {
+        type: 'single',
+        text: 'Какая планета Солнечной системы вращается вокруг своей оси «лежа на боку» (наклон оси около 98°)?',
+        options: ['Венера', 'Уран', 'Нептун', 'Сатурн'],
+        correct: [1],
+        explanation: 'Уран — единственная планета с таким экстремальным наклоном оси, из-за чего его полюса по 42 года освещены Солнцем.',
+        timeLimit: 25,
+        points: 100
+      },
+      {
+        type: 'multiple',
+        text: 'Какие из этих языков программирования появились раньше 1995 года?',
+        options: ['Python', 'JavaScript', 'C++', 'Go'],
+        correct: [0, 2],
+        explanation: 'C++ появился в 1983 году, Python — в 1991-м. JavaScript вышел в 1995-м, а Go — только в 2009-м.',
+        timeLimit: 30,
+        points: 150
+      },
+      {
+        type: 'text',
+        text: 'Как называется столица Австралии? (введите одно слово)',
+        options: [],
+        correct: ['Канберра', 'Canberra'],
+        explanation: 'Канберру выбрали компромиссной столицей в 1908 году, чтобы положить конец спору между Сиднеем и Мельбурном.',
+        timeLimit: 30,
+        points: 150
+      },
+      {
+        type: 'single',
+        text: 'Сколько клеток на стандартной шахматной доске?',
+        options: ['48', '56', '64', '72'],
+        correct: [2],
+        explanation: 'Доска 8 × 8 состоит из 64 клеток.',
+        timeLimit: 15,
+        points: 100
+      }
+    ]
+  });
+}
+
+seedDemoQuizIfEmpty();

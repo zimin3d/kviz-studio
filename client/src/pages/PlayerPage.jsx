@@ -1,0 +1,932 @@
+import React, { useEffect, useState, useRef } from 'react';
+import {
+  Check,
+  X,
+  Clock,
+  Users,
+  Plus,
+  LogOut,
+  Pause,
+  Send,
+  Sparkles,
+  AlertCircle
+} from 'lucide-react';
+import { api } from '../lib/api.js';
+import { getSocket } from '../lib/socket.js';
+import { useCountdown } from '../lib/useCountdown.js';
+import { navigate } from '../App.jsx';
+import LeaderboardView from '../components/LeaderboardView.jsx';
+
+const SESSION_KEY = 'kviz_player_session';
+const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+
+function loadSession() {
+  try {
+    return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function saveSession(data) {
+  localStorage.setItem(SESSION_KEY, JSON.stringify(data));
+}
+
+function clearSession() {
+  localStorage.removeItem(SESSION_KEY);
+}
+
+export default function PlayerPage() {
+  const [step, setStep] = useState('code'); // 'code' | 'profile' | 'game'
+  const [roomCode, setRoomCode] = useState('');
+  const [roomInfo, setRoomInfo] = useState(null);
+  const [name, setName] = useState('');
+  const [selectedTeamId, setSelectedTeamId] = useState('');
+  const [creatingTeam, setCreatingTeam] = useState(false);
+  const [newTeamName, setNewTeamName] = useState('');
+
+  const [gameState, setGameState] = useState(null);
+  const [playerId, setPlayerId] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [connected, setConnected] = useState(true);
+
+  // Answer drafts per question
+  const [multiDraft, setMultiDraft] = useState([]);
+  const [textDraft, setTextDraft] = useState('');
+  const [submittedNotice, setSubmittedNotice] = useState(false);
+
+  const lastQuestionIdRef = useRef(null);
+
+  const displayMs = useCountdown(
+    gameState?.remainingMs,
+    gameState?.isPaused,
+    gameState?.phase,
+    gameState?.serverTime
+  );
+
+  // Sync draft state when question changes
+  useEffect(() => {
+    const qId = gameState?.question?.id || null;
+    if (qId !== lastQuestionIdRef.current) {
+      lastQuestionIdRef.current = qId;
+      setSubmittedNotice(false);
+      if (gameState?.question?.type === 'multiple') {
+        setMultiDraft(Array.isArray(gameState?.myAnswer?.value) ? gameState.myAnswer.value : []);
+      } else if (gameState?.question?.type === 'text') {
+        setTextDraft(typeof gameState?.myAnswer?.value === 'string' ? gameState.myAnswer.value : '');
+      }
+    }
+  }, [gameState?.question?.id, gameState?.question?.type, gameState?.myAnswer?.value]);
+
+  // Initial URL room param & reconnect check
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlRoom = (params.get('room') || '').trim();
+    const saved = loadSession();
+
+    if (saved?.code && saved?.playerId && (!urlRoom || urlRoom === saved.code)) {
+      const socket = getSocket();
+      setLoading(true);
+      socket.emit(
+        'player:join',
+        { code: saved.code, playerId: saved.playerId, name: saved.name },
+        (res) => {
+          setLoading(false);
+          if (res?.ok) {
+            setRoomCode(saved.code);
+            setPlayerId(res.playerId);
+            setGameState(res.state);
+            setStep('game');
+          } else {
+            clearSession();
+            if (urlRoom) {
+              setRoomCode(urlRoom);
+              lookupRoom(urlRoom);
+            }
+          }
+        }
+      );
+    } else if (urlRoom) {
+      setRoomCode(urlRoom);
+      lookupRoom(urlRoom);
+    }
+  }, []);
+
+  // Socket listeners
+  useEffect(() => {
+    const socket = getSocket();
+
+    const onState = (state) => {
+      setGameState(state);
+      setStep('game');
+    };
+
+    const onKicked = () => {
+      clearSession();
+      setGameState(null);
+      setPlayerId(null);
+      setStep('code');
+      setError('Ведущий удалил вас из комнаты');
+    };
+
+    const onClosed = () => {
+      clearSession();
+      setGameState(null);
+      setPlayerId(null);
+      setStep('code');
+      setError('Комната была закрыта ведущим');
+    };
+
+    const onConnect = () => {
+      setConnected(true);
+      const saved = loadSession();
+      if (saved?.code && saved?.playerId) {
+        socket.emit(
+          'player:join',
+          { code: saved.code, playerId: saved.playerId, name: saved.name },
+          (res) => {
+            if (res?.ok) {
+              setGameState(res.state);
+              setStep('game');
+            }
+          }
+        );
+      }
+    };
+
+    const onDisconnect = () => setConnected(false);
+
+    socket.on('player:state', onState);
+    socket.on('player:kicked', onKicked);
+    socket.on('room:closed', onClosed);
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+
+    return () => {
+      socket.off('player:state', onState);
+      socket.off('player:kicked', onKicked);
+      socket.off('room:closed', onClosed);
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+    };
+  }, []);
+
+  async function lookupRoom(codeToCheck) {
+    const clean = String(codeToCheck || roomCode).trim();
+    if (!clean) {
+      setError('Введите код комнаты');
+      return;
+    }
+    setError('');
+    setLoading(true);
+    try {
+      const info = await api.getRoomInfo(clean);
+      setRoomInfo(info);
+      setRoomCode(info.code);
+      if (info.mode === 'team' && info.teams.length === 0) {
+        setCreatingTeam(true);
+      } else {
+        setCreatingTeam(false);
+      }
+      setStep('profile');
+    } catch (err) {
+      setError(err.message || 'Комната не найдена');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleJoinGame(e) {
+    e.preventDefault();
+    setError('');
+    if (!name.trim()) {
+      setError('Введите ваше имя');
+      return;
+    }
+    if (roomInfo?.mode === 'team' && !selectedTeamId && !newTeamName.trim()) {
+      setError('Выберите команду или создайте новую');
+      return;
+    }
+
+    setLoading(true);
+    const socket = getSocket();
+    socket.emit(
+      'player:join',
+      {
+        code: roomCode,
+        name: name.trim(),
+        teamId: creatingTeam ? null : selectedTeamId || null,
+        newTeamName: creatingTeam ? newTeamName.trim() : ''
+      },
+      (res) => {
+        setLoading(false);
+        if (!res?.ok) {
+          setError(res?.error || 'Не удалось подключиться');
+          return;
+        }
+        setPlayerId(res.playerId);
+        setGameState(res.state);
+        saveSession({ code: roomCode, playerId: res.playerId, name: name.trim() });
+        setStep('game');
+      }
+    );
+  }
+
+  function leaveRoom() {
+    clearSession();
+    setGameState(null);
+    setPlayerId(null);
+    setRoomInfo(null);
+    setStep('code');
+    window.history.replaceState({}, '', '/');
+  }
+
+  function sendAnswer(value) {
+    if (!gameState || gameState.phase !== 'QUESTION' || gameState.isPaused) return;
+    const socket = getSocket();
+    socket.emit(
+      'player:answer',
+      { code: gameState.code, playerId, value },
+      (res) => {
+        if (res?.ok) {
+          setSubmittedNotice(true);
+        }
+      }
+    );
+  }
+
+  function toggleMultiOption(idx) {
+    setMultiDraft((prev) =>
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
+    );
+  }
+
+  // ---- STEP 1 & 2: JOIN FLOW ----
+  if (step !== 'game' || !gameState) {
+    return (
+      <div className="app-shell flex flex-col justify-between px-5 py-6 max-w-md mx-auto">
+        <header className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#f2a93b]" />
+            <span className="font-display text-sm tracking-tight">Квиз-студия</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('/screen')}
+              className="text-xs text-[#939db2] underline underline-offset-4 py-1 px-2"
+            >
+              Экран ТВ
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/host')}
+              className="text-xs text-[#939db2] underline underline-offset-4 py-1 px-2"
+            >
+              Я ведущий
+            </button>
+          </div>
+        </header>
+
+        <main className="my-auto py-8 animate-stage-in">
+          {step === 'code' ? (
+            <div className="space-y-6">
+              <div>
+                <h1 className="font-display text-2xl sm:text-3xl leading-snug">
+                  Подключиться к игре
+                </h1>
+                <p className="text-sm text-[#939db2] mt-2">
+                  Введите код комнаты, который назвал ведущий, или перейдите по его ссылке.
+                </p>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  lookupRoom(roomCode);
+                }}
+                className="space-y-4"
+              >
+                <div>
+                  <label className="block text-xs text-[#939db2] mb-2">Код комнаты</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    enterKeyHint="go"
+                    maxLength={6}
+                    value={roomCode}
+                    onChange={(e) => setRoomCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="4829"
+                    className="input-field w-full rounded-2xl px-4 py-4 font-display text-2xl text-center tracking-[0.25em]"
+                  />
+                </div>
+
+                {error && (
+                  <div className="flex items-center gap-2 text-sm text-[#e55353] bg-[#e55353]/10 border border-[#e55353]/30 rounded-xl px-3.5 py-2.5">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading || roomCode.length < 4}
+                  className="btn-tactile btn-primary w-full rounded-2xl py-4 text-base disabled:opacity-45"
+                >
+                  {loading ? 'Проверяем…' : 'Продолжить'}
+                </button>
+              </form>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('code');
+                    setError('');
+                  }}
+                  className="text-xs text-[#939db2] mb-3 inline-block"
+                >
+                  ← Другой код ({roomInfo?.code})
+                </button>
+                <h1 className="font-display text-xl sm:text-2xl leading-snug">
+                  {roomInfo?.quizTitle}
+                </h1>
+                <p className="text-sm text-[#939db2] mt-1.5">
+                  {roomInfo?.mode === 'team'
+                    ? 'Командная игра — укажите имя и выберите или создайте команду.'
+                    : 'Индивидуальная игра — представьтесь, чтобы войти в лобби.'}
+                </p>
+              </div>
+
+              <form onSubmit={handleJoinGame} className="space-y-5">
+                <div>
+                  <label className="block text-xs text-[#939db2] mb-2">Ваше имя</label>
+                  <input
+                    type="text"
+                    maxLength={32}
+                    enterKeyHint={roomInfo?.mode === 'team' ? 'next' : 'go'}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Например, Алексей"
+                    className="input-field w-full rounded-2xl px-4 py-3.5"
+                    autoFocus
+                  />
+                </div>
+
+                {roomInfo?.mode === 'team' && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs text-[#939db2]">Команда</label>
+                      {roomInfo.teams.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCreatingTeam((v) => !v);
+                            setSelectedTeamId('');
+                          }}
+                          className="text-xs text-[#f2a93b] font-medium flex items-center gap-1"
+                        >
+                          {creatingTeam ? 'Выбрать существующую' : '+ Создать новую'}
+                        </button>
+                      )}
+                    </div>
+
+                    {!creatingTeam && roomInfo.teams.length > 0 ? (
+                      <div className="grid grid-cols-1 gap-2">
+                        {roomInfo.teams.map((t) => {
+                          const active = selectedTeamId === t.id;
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => setSelectedTeamId(t.id)}
+                              className={`btn-tactile flex items-center justify-between rounded-2xl px-4 py-3.5 border text-left ${
+                                active
+                                  ? 'bg-[#24211a] border-[#f2a93b]'
+                                  : 'surface-panel'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <span
+                                  className="w-3 h-3 rounded-full shrink-0"
+                                  style={{ backgroundColor: t.color }}
+                                />
+                                <span className="font-medium truncate">{t.name}</span>
+                              </div>
+                              <span className="text-xs text-[#939db2] shrink-0">
+                                {t.memberCount} уч.
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="relative">
+                        <input
+                          type="text"
+                          maxLength={32}
+                          enterKeyHint="go"
+                          value={newTeamName}
+                          onChange={(e) => setNewTeamName(e.target.value)}
+                          placeholder="Название новой команды"
+                          className="input-field w-full rounded-2xl px-4 py-3.5"
+                        />
+                        <Plus className="w-4 h-4 text-[#939db2] absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {error && (
+                  <div className="flex items-center gap-2 text-sm text-[#e55353] bg-[#e55353]/10 border border-[#e55353]/30 rounded-xl px-3.5 py-2.5">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="btn-tactile btn-primary w-full rounded-2xl py-4 text-base disabled:opacity-45"
+                >
+                  {loading ? 'Входим…' : 'Войти в игру'}
+                </button>
+              </form>
+            </div>
+          )}
+        </main>
+
+        <footer className="text-center text-xs text-[#626d84]">
+          Работает прямо в браузере смартфона
+        </footer>
+      </div>
+    );
+  }
+
+  // ---- STEP 3: LIVE GAME VIEWS ----
+  const { phase, question, myAnswer, me, myTeam, settings, totalQuestions, questionIndex } = gameState;
+  const secondsLeft = Math.ceil(displayMs / 1000);
+  const progressPct =
+    gameState.timeLimitMs > 0 ? Math.max(0, Math.min(100, (displayMs / gameState.timeLimitMs) * 100)) : 0;
+  const isLowTime = phase === 'QUESTION' && secondsLeft <= 5 && !gameState.isPaused;
+
+  return (
+    <div className="app-shell flex flex-col max-w-lg mx-auto">
+      {/* Top status bar */}
+      <header className="sticky top-0 z-20 bg-[#12151c]/95 backdrop-blur border-b border-[#2c3547]">
+        <div className="px-4 py-3 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-sm truncate">{me?.name}</span>
+              {myTeam && (
+                <span
+                  className="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-[#1a1f29] border border-[#2c3547] truncate max-w-[130px]"
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: myTeam.color }}
+                  />
+                  <span className="truncate">{myTeam.name}</span>
+                </span>
+              )}
+            </div>
+            <div className="text-xs text-[#939db2] mt-0.5">
+              {phase === 'LOBBY'
+                ? `Комната ${gameState.code}`
+                : phase === 'FINISHED'
+                  ? 'Игра завершена'
+                  : `Вопрос ${questionIndex + 1} из ${totalQuestions}`}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {phase === 'QUESTION' && (
+              <div
+                className={`font-display text-base px-3 py-1 rounded-xl flex items-center gap-1.5 ${
+                  gameState.isPaused
+                    ? 'bg-[#232a38] text-[#939db2]'
+                    : isLowTime
+                      ? 'bg-[#e55353]/20 text-[#e55353]'
+                      : 'bg-[#1a1f29] text-[#f2a93b]'
+                }`}
+              >
+                {gameState.isPaused ? <Pause className="w-3.5 h-3.5" /> : <Clock className="w-3.5 h-3.5" />}
+                <span>{secondsLeft}</span>
+              </div>
+            )}
+
+            <div className="text-right">
+              <div className="font-display text-sm text-[#f2efe9]">{me?.score ?? 0}</div>
+              <div className="text-[10px] text-[#939db2]">очков</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Thin timer progress bar */}
+        {phase === 'QUESTION' && (
+          <div className="h-1 bg-[#1a1f29] w-full overflow-hidden">
+            <div
+              className="h-full transition-[width] duration-100 ease-linear"
+              style={{
+                width: `${progressPct}%`,
+                backgroundColor: isLowTime ? '#e55353' : '#f2a93b'
+              }}
+            />
+          </div>
+        )}
+
+        {!connected && (
+          <div className="bg-[#e55353]/20 text-[#f2efe9] text-xs text-center py-1.5 px-3">
+            Потеряна связь с сервером — переподключаемся…
+          </div>
+        )}
+      </header>
+
+      {/* Main content area */}
+      <main className="flex-1 px-4 py-5 flex flex-col">
+        {phase === 'LOBBY' && (
+          <div className="my-auto space-y-6 animate-stage-in">
+            <div className="surface-panel rounded-3xl p-6 text-center space-y-3">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#f2a93b]/15 text-[#f2a93b] text-xs font-medium">
+                <Sparkles className="w-3.5 h-3.5" />
+                Вы в игре
+              </div>
+              <h1 className="font-display text-xl leading-snug">{gameState.quizTitle}</h1>
+              <p className="text-sm text-[#939db2]">
+                Ждём, пока ведущий запустит первый вопрос. Не закрывайте вкладку.
+              </p>
+
+              <div className="pt-2 flex items-center justify-center gap-2 text-sm text-[#f2efe9]">
+                <Users className="w-4 h-4 text-[#939db2]" />
+                <span>Участников в лобби: {gameState.lobbyCount}</span>
+              </div>
+            </div>
+
+            {settings.mode === 'team' && gameState.lobbyTeams?.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-xs text-[#939db2] px-1">Команды в комнате</div>
+                <div className="grid grid-cols-1 gap-2">
+                  {gameState.lobbyTeams.map((t) => (
+                    <div
+                      key={t.id}
+                      className="surface-panel rounded-2xl px-4 py-3 flex items-center justify-between"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: t.color }}
+                        />
+                        <span className="text-sm font-medium truncate">{t.name}</span>
+                      </div>
+                      <span className="text-xs text-[#939db2]">{t.memberCount} уч.</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={leaveRoom}
+              className="btn-tactile btn-secondary w-full rounded-2xl py-3 text-sm text-[#939db2] flex items-center justify-center gap-2"
+            >
+              <LogOut className="w-4 h-4" />
+              Выйти из комнаты
+            </button>
+          </div>
+        )}
+
+        {phase === 'QUESTION' && question && (
+          <div className="space-y-5 flex-1 flex flex-col animate-stage-in">
+            {gameState.isPaused && (
+              <div className="rounded-2xl bg-[#f2a93b]/15 border border-[#f2a93b]/40 px-4 py-3 text-sm text-[#f2a93b] flex items-center gap-2">
+                <Pause className="w-4 h-4 shrink-0" />
+                <span>Ведущий поставил таймер на паузу</span>
+              </div>
+            )}
+
+            <div className="surface-panel rounded-3xl p-5 space-y-4">
+              <div className="flex items-center justify-between text-xs text-[#939db2]">
+                <span>
+                  {question.type === 'single'
+                    ? 'Выберите один вариант'
+                    : question.type === 'multiple'
+                      ? 'Выберите все верные варианты'
+                      : 'Введите текстовый ответ'}
+                </span>
+                <span>{question.points} б.</span>
+              </div>
+
+              <h2 className="text-lg sm:text-xl font-semibold leading-snug">
+                {question.text}
+              </h2>
+
+              {question.imageUrl && (
+                <div className="rounded-2xl overflow-hidden bg-[#12151c] border border-[#2c3547]">
+                  <img
+                    src={question.imageUrl}
+                    alt="Иллюстрация к вопросу"
+                    className="w-full max-h-60 object-contain mx-auto"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Single choice */}
+            {question.type === 'single' && (
+              <div className="space-y-2.5">
+                {question.options.map((opt, idx) => {
+                  const selected = myAnswer?.value === idx;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      disabled={gameState.isPaused}
+                      onClick={() => sendAnswer(idx)}
+                      className={`btn-tactile option-card w-full min-h-[58px] rounded-2xl px-4 py-3.5 border text-left flex items-center gap-3.5 ${
+                        selected
+                          ? 'bg-[#252016] border-[#f2a93b] text-[#f2efe9]'
+                          : 'surface-panel text-[#f2efe9]'
+                      }`}
+                    >
+                      <span
+                        className={`font-display text-xs w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                          selected
+                            ? 'bg-[#f2a93b] text-[#17130b]'
+                            : 'bg-[#232a38] text-[#939db2]'
+                        }`}
+                      >
+                        {LETTERS[idx] || idx + 1}
+                      </span>
+                      <span className="text-base leading-snug flex-1">{opt}</span>
+                      {selected && <Check className="w-5 h-5 text-[#f2a93b] shrink-0" />}
+                    </button>
+                  );
+                })}
+                {myAnswer && (
+                  <p className="text-xs text-center text-[#939db2] pt-1">
+                    Ответ принят. Можно изменить до окончания таймера.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Multiple choice */}
+            {question.type === 'multiple' && (
+              <div className="space-y-3">
+                <div className="space-y-2.5">
+                  {question.options.map((opt, idx) => {
+                    const checked = multiDraft.includes(idx);
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        disabled={gameState.isPaused}
+                        onClick={() => toggleMultiOption(idx)}
+                        className={`btn-tactile option-card w-full min-h-[58px] rounded-2xl px-4 py-3.5 border text-left flex items-center gap-3.5 ${
+                          checked
+                            ? 'bg-[#252016] border-[#f2a93b]'
+                            : 'surface-panel'
+                        }`}
+                      >
+                        <span
+                          className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${
+                            checked
+                              ? 'bg-[#f2a93b] border-[#f2a93b] text-[#17130b]'
+                              : 'border-[#3d4961] bg-[#12151c]'
+                          }`}
+                        >
+                          {checked && <Check className="w-4 h-4 stroke-[2.5]" />}
+                        </span>
+                        <span className="text-base leading-snug flex-1">{opt}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={gameState.isPaused || multiDraft.length === 0}
+                  onClick={() => sendAnswer(multiDraft)}
+                  className="btn-tactile btn-primary w-full rounded-2xl py-4 text-base flex items-center justify-center gap-2 disabled:opacity-45"
+                >
+                  <Send className="w-4 h-4" />
+                  {myAnswer ? 'Обновить ответ' : 'Отправить ответ'}
+                </button>
+
+                {submittedNotice && (
+                  <p className="text-xs text-center text-[#34c77b]">
+                    Ответ сохранён
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Text input */}
+            {question.type === 'text' && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (textDraft.trim()) sendAnswer(textDraft.trim());
+                }}
+                className="space-y-3"
+              >
+                <input
+                  type="text"
+                  enterKeyHint="send"
+                  disabled={gameState.isPaused}
+                  value={textDraft}
+                  onChange={(e) => setTextDraft(e.target.value)}
+                  placeholder="Напишите ваш ответ…"
+                  className="input-field w-full rounded-2xl px-4 py-4"
+                />
+                <button
+                  type="submit"
+                  disabled={gameState.isPaused || !textDraft.trim()}
+                  className="btn-tactile btn-primary w-full rounded-2xl py-4 text-base flex items-center justify-center gap-2 disabled:opacity-45"
+                >
+                  <Send className="w-4 h-4" />
+                  {myAnswer ? 'Обновить ответ' : 'Отправить ответ'}
+                </button>
+                {myAnswer && (
+                  <p className="text-xs text-center text-[#34c77b]">
+                    Ваш текущий ответ: «{myAnswer.value}»
+                  </p>
+                )}
+              </form>
+            )}
+          </div>
+        )}
+
+        {phase === 'REVIEW' && question && (
+          <div className="space-y-4 animate-stage-in">
+            {/* Result banner */}
+            {myAnswer ? (
+              <div
+                className={`rounded-3xl p-5 border flex items-center justify-between gap-3 ${
+                  myAnswer.isCorrect
+                    ? 'bg-[#142920] border-[#34c77b]/50'
+                    : 'bg-[#2a1719] border-[#e55353]/50'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                      myAnswer.isCorrect ? 'bg-[#34c77b] text-[#0c1a12]' : 'bg-[#e55353] text-white'
+                    }`}
+                  >
+                    {myAnswer.isCorrect ? <Check className="w-6 h-6 stroke-[2.5]" /> : <X className="w-6 h-6 stroke-[2.5]" />}
+                  </div>
+                  <div>
+                    <div className="font-display text-base">
+                      {myAnswer.isCorrect ? 'Верно!' : 'Неверно'}
+                    </div>
+                    <div className="text-xs text-[#939db2] mt-0.5">
+                      {myAnswer.isCorrect
+                        ? `+${myAnswer.pointsEarned} баллов`
+                        : '0 баллов за этот вопрос'}
+                    </div>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="font-display text-lg">#{me?.rank}</div>
+                  <div className="text-[11px] text-[#939db2]">место</div>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-3xl p-5 surface-panel flex items-center gap-3">
+                <Clock className="w-6 h-6 text-[#939db2] shrink-0" />
+                <div>
+                  <div className="font-display text-base">Ответ не отправлен</div>
+                  <div className="text-xs text-[#939db2] mt-0.5">0 баллов за этот вопрос</div>
+                </div>
+              </div>
+            )}
+
+            {/* Question & correct answers */}
+            <div className="surface-panel rounded-3xl p-5 space-y-4">
+              <div className="text-base font-medium leading-snug">{question.text}</div>
+
+              {question.type !== 'text' ? (
+                <div className="space-y-2">
+                  {question.options.map((opt, idx) => {
+                    const isRight = (question.correct || []).includes(idx);
+                    const picked =
+                      question.type === 'single'
+                        ? myAnswer?.value === idx
+                        : Array.isArray(myAnswer?.value) && myAnswer.value.includes(idx);
+                    const count = gameState.optionCounts?.[idx] ?? 0;
+
+                    return (
+                      <div
+                        key={idx}
+                        className={`rounded-2xl px-4 py-3 border flex items-center justify-between gap-3 ${
+                          isRight
+                            ? 'bg-[#142920] border-[#34c77b]/60'
+                            : picked
+                              ? 'bg-[#2a1719] border-[#e55353]/50'
+                              : 'bg-[#131720] border-[#2c3547]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="font-display text-xs text-[#939db2] w-5 shrink-0">
+                            {LETTERS[idx] || idx + 1}
+                          </span>
+                          <span className="text-sm leading-snug">{opt}</span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs text-[#939db2]">{count}</span>
+                          {isRight && <Check className="w-4 h-4 text-[#34c77b]" />}
+                          {!isRight && picked && <X className="w-4 h-4 text-[#e55353]" />}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="space-y-2.5 text-sm">
+                  {myAnswer && (
+                    <div className="rounded-2xl px-4 py-3 bg-[#131720] border border-[#2c3547]">
+                      <div className="text-xs text-[#939db2]">Ваш ответ</div>
+                      <div className="mt-0.5 font-medium">{String(myAnswer.value)}</div>
+                    </div>
+                  )}
+                  <div className="rounded-2xl px-4 py-3 bg-[#142920] border border-[#34c77b]/50">
+                    <div className="text-xs text-[#34c77b]">Правильный ответ</div>
+                    <div className="mt-0.5 font-medium">
+                      {(question.correct || []).join(' / ')}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {question.explanation && (
+                <div className="rounded-2xl bg-[#131720] border border-[#2c3547] p-4 text-sm text-[#c7cfde] leading-relaxed">
+                  {question.explanation}
+                </div>
+              )}
+            </div>
+
+            <p className="text-xs text-center text-[#939db2]">
+              Ожидаем следующий шаг от ведущего…
+            </p>
+          </div>
+        )}
+
+        {(phase === 'LEADERBOARD' || phase === 'FINISHED') && (
+          <div className="space-y-5 animate-stage-in">
+            <div className="text-center space-y-1">
+              <h1 className="font-display text-xl">
+                {phase === 'FINISHED' ? 'Итоги квиза' : 'Текущий рейтинг'}
+              </h1>
+              <p className="text-xs text-[#939db2]">{gameState.quizTitle}</p>
+            </div>
+
+            {phase === 'FINISHED' && me && (
+              <div className="surface-panel rounded-3xl p-4 grid grid-cols-3 gap-2 text-center">
+                <div>
+                  <div className="font-display text-lg text-[#f2a93b]">#{me.rank}</div>
+                  <div className="text-[11px] text-[#939db2]">Ваше место</div>
+                </div>
+                <div>
+                  <div className="font-display text-lg">{me.score}</div>
+                  <div className="text-[11px] text-[#939db2]">Очков</div>
+                </div>
+                <div>
+                  <div className="font-display text-lg">
+                    {me.correctCount}/{totalQuestions}
+                  </div>
+                  <div className="text-[11px] text-[#939db2]">Верно</div>
+                </div>
+              </div>
+            )}
+
+            <LeaderboardView
+              leaderboard={gameState.leaderboard}
+              mode={settings.mode}
+              teamScoring={settings.teamScoring}
+              highlightPlayerId={me?.id}
+              highlightTeamId={myTeam?.id}
+              isFinal={phase === 'FINISHED'}
+            />
+
+            {phase === 'FINISHED' && (
+              <button
+                type="button"
+                onClick={leaveRoom}
+                className="btn-tactile btn-secondary w-full rounded-2xl py-3.5 text-sm"
+              >
+                Выйти на главный экран
+              </button>
+            )}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
