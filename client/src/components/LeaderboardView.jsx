@@ -29,8 +29,8 @@ export default function LeaderboardView({
               onClick={() => setTab('teams')}
               className={`btn-tactile flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-medium ${
                 tab === 'teams'
-                  ? 'bg-[#2a3245] text-[#f2efe9]'
-                  : 'text-[#939db2]'
+                  ? 'bg-[var(--bg-elevated)] text-[var(--ink-primary)]'
+                  : 'text-[var(--ink-muted)]'
               }`}
             >
               <Users className="w-4 h-4" />
@@ -41,8 +41,8 @@ export default function LeaderboardView({
               onClick={() => setTab('players')}
               className={`btn-tactile flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-medium ${
                 tab === 'players'
-                  ? 'bg-[#2a3245] text-[#f2efe9]'
-                  : 'text-[#939db2]'
+                  ? 'bg-[var(--bg-elevated)] text-[var(--ink-primary)]'
+                  : 'text-[var(--ink-muted)]'
               }`}
             >
               <User className="w-4 h-4" />
@@ -50,7 +50,7 @@ export default function LeaderboardView({
             </button>
           </div>
           {tab === 'teams' && (
-            <span className="text-xs text-[#939db2]">
+            <span className="text-xs text-[var(--ink-muted)]">
               {teamScoring === 'sum' ? 'Сумма баллов' : 'Средний балл'}
             </span>
           )}
@@ -64,10 +64,10 @@ export default function LeaderboardView({
             const isSecond = entry.rank === 2;
             const heightClass = isFirst ? 'min-h-[144px]' : isSecond ? 'min-h-[118px]' : 'min-h-[100px]';
             const borderColor = isFirst
-              ? 'border-[#f2a93b]/70 bg-[#221e17]'
+              ? 'border-[var(--accent-amber)]/70 bg-[var(--accent-surface)]'
               : isSecond
-                ? 'border-[#9fb0cc]/40 bg-[#1c212c]'
-                : 'border-[#c48358]/40 bg-[#201c1a]';
+                ? 'border-[#9fb0cc]/40 bg-[var(--podium-2-bg)]'
+                : 'border-[#c48358]/40 bg-[var(--podium-3-bg)]';
 
             return (
               <div
@@ -75,10 +75,10 @@ export default function LeaderboardView({
                 className={`rounded-2xl border p-3 flex flex-col justify-between text-center ${heightClass} ${borderColor}`}
               >
                 <div className="flex flex-col items-center gap-1">
-                  {isFirst && <Trophy className="w-5 h-5 text-[#f2a93b] mb-0.5" />}
+                  {isFirst && <Trophy className="w-5 h-5 text-[var(--accent-amber)] mb-0.5" />}
                   <span
                     className={`font-display text-lg font-semibold ${
-                      isFirst ? 'text-[#f2a93b]' : 'text-[#939db2]'
+                      isFirst ? 'text-[var(--accent-amber)]' : 'text-[var(--ink-muted)]'
                     }`}
                   >
                     #{entry.rank}
@@ -88,7 +88,7 @@ export default function LeaderboardView({
                   <div className="text-sm font-semibold leading-tight break-words line-clamp-2">
                     {entry.name}
                   </div>
-                  <div className="font-display text-sm text-[#f2a93b] mt-1">
+                  <div className="font-display text-sm text-[var(--accent-amber)] mt-1">
                     {entry.score}
                   </div>
                 </div>
@@ -100,7 +100,7 @@ export default function LeaderboardView({
 
       <div className="space-y-2">
         {list.length === 0 ? (
-          <div className="surface-panel rounded-2xl p-6 text-center text-sm text-[#939db2]">
+          <div className="surface-panel rounded-2xl p-6 text-center text-sm text-[var(--ink-muted)]">
             Пока нет результатов
           </div>
         ) : (
@@ -114,7 +114,7 @@ export default function LeaderboardView({
                 key={entry.id}
                 className={`rounded-2xl px-4 py-3 border transition-colors ${
                   isHighlighted
-                    ? 'bg-[#24211a] border-[#f2a93b]/60'
+                    ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)]/60'
                     : 'surface-panel'
                 }`}
               >
@@ -122,10 +122,10 @@ export default function LeaderboardView({
                   <div
                     className={`font-display text-sm w-7 text-center shrink-0 ${
                       entry.rank === 1
-                        ? 'text-[#f2a93b]'
+                        ? 'text-[var(--accent-amber)]'
                         : entry.rank <= 3
-                          ? 'text-[#f2efe9]'
-                          : 'text-[#939db2]'
+                          ? 'text-[var(--ink-primary)]'
+                          : 'text-[var(--ink-muted)]'
                     }`}
                   >
                     {entry.rank}
@@ -142,13 +142,13 @@ export default function LeaderboardView({
                     <div className="flex items-center gap-2">
                       <span className="font-medium truncate">{entry.name}</span>
                       {isHighlighted && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#f2a93b]/15 text-[#f2a93b] shrink-0">
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-amber)] shrink-0">
                           {isTeamView ? 'Ваша' : 'Вы'}
                         </span>
                       )}
                     </div>
                     {!isTeamView && entry.teamName && (
-                      <div className="flex items-center gap-1.5 text-xs text-[#939db2] mt-0.5">
+                      <div className="flex items-center gap-1.5 text-xs text-[var(--ink-muted)] mt-0.5">
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: entry.teamColor }}
@@ -157,16 +157,16 @@ export default function LeaderboardView({
                       </div>
                     )}
                     {isTeamView && entry.members?.length > 0 && (
-                      <div className="text-xs text-[#939db2] mt-0.5 truncate">
+                      <div className="text-xs text-[var(--ink-muted)] mt-0.5 truncate">
                         {entry.members.map((m) => m.name).join(', ')}
                       </div>
                     )}
                   </div>
 
                   <div className="text-right shrink-0">
-                    <div className="font-display text-base text-[#f2efe9]">{entry.score}</div>
+                    <div className="font-display text-base text-[var(--ink-primary)]">{entry.score}</div>
                     {!isTeamView && (
-                      <div className="text-[11px] text-[#939db2]">
+                      <div className="text-[11px] text-[var(--ink-muted)]">
                         верно: {entry.correctCount}
                       </div>
                     )}

@@ -222,7 +222,7 @@ export default function EditorPage({ quizId }) {
 
   if (loading) {
     return (
-      <div className="app-shell flex items-center justify-center text-sm text-[#939db2]">
+      <div className="app-shell flex items-center justify-center text-sm text-[var(--ink-muted)]">
         Загружаем редактор…
       </div>
     );
@@ -231,7 +231,7 @@ export default function EditorPage({ quizId }) {
   return (
     <div className="app-shell flex flex-col">
       {/* Top editor header */}
-      <header className="sticky top-0 z-20 bg-[#12151c]/95 backdrop-blur border-b border-[#2c3547]">
+      <header className="sticky top-0 z-20 surface-header backdrop-blur border-b border-[var(--border-hairline)]">
         <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 flex-1 min-w-[200px]">
             <button
@@ -256,13 +256,13 @@ export default function EditorPage({ quizId }) {
                 setIsDirty(true);
               }}
               placeholder="Название квиза"
-              className="bg-transparent font-display text-base sm:text-lg focus:outline-none border-b border-transparent focus:border-[#f2a93b] py-1 flex-1 min-w-0"
+              className="bg-transparent font-display text-base sm:text-lg focus:outline-none border-b border-transparent focus:border-[var(--accent-amber)] py-1 flex-1 min-w-0"
             />
           </div>
 
           <div className="flex items-center gap-2">
             {savedNotice && (
-              <span className="text-xs text-[#34c77b] flex items-center gap-1 px-2">
+              <span className="text-xs text-[var(--signal-correct)] flex items-center gap-1 px-2">
                 <Check className="w-3.5 h-3.5" /> {savedNotice}
               </span>
             )}
@@ -290,7 +290,7 @@ export default function EditorPage({ quizId }) {
 
       {error && (
         <div className="max-w-6xl w-full mx-auto px-4 pt-4">
-          <div className="rounded-2xl bg-[#e55353]/15 border border-[#e55353]/40 px-4 py-3 text-sm text-[#f2efe9] flex items-center justify-between">
+          <div className="rounded-2xl bg-[var(--signal-wrong-bg)] border border-[var(--signal-wrong)]/40 px-4 py-3 text-sm text-[var(--ink-primary)] flex items-center justify-between">
             <span>{error}</span>
             <button type="button" onClick={() => setError('')}>
               <X className="w-4 h-4" />
@@ -303,7 +303,7 @@ export default function EditorPage({ quizId }) {
         {/* Left sidebar: Quiz description & Questions list */}
         <aside className="lg:col-span-4 space-y-4">
           <div className="surface-panel rounded-3xl p-4 space-y-2">
-            <label className="text-xs text-[#939db2]">Описание квиза</label>
+            <label className="text-xs text-[var(--ink-muted)]">Описание квиза</label>
             <textarea
               rows={2}
               value={description}
@@ -346,14 +346,14 @@ export default function EditorPage({ quizId }) {
                     }}
                     className={`rounded-2xl p-3 border cursor-pointer transition-colors ${
                       active
-                        ? 'bg-[#242016] border-[#f2a93b]'
-                        : 'bg-[#131720] border-[#2c3547]'
+                        ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)]'
+                        : 'bg-[var(--bg-input)] border-[var(--border-hairline)]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 text-[11px] text-[#939db2]">
-                          <span className="font-display text-[#f2a93b]">#{idx + 1}</span>
+                        <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
+                          <span className="font-display text-[var(--accent-amber)]">#{idx + 1}</span>
                           <span>
                             {q.type === 'single'
                               ? 'Один'
@@ -364,7 +364,7 @@ export default function EditorPage({ quizId }) {
                           <span>· {q.timeLimit}с</span>
                         </div>
                         <div className="text-sm truncate mt-0.5">
-                          {q.text.trim() || <span className="text-[#626d84]">Без текста</span>}
+                          {q.text.trim() || <span className="text-[var(--ink-subtle)]">Без текста</span>}
                         </div>
                       </div>
 
@@ -376,7 +376,7 @@ export default function EditorPage({ quizId }) {
                           type="button"
                           disabled={idx === 0}
                           onClick={() => moveQuestion(idx, -1)}
-                          className="p-1 text-[#939db2] disabled:opacity-25"
+                          className="p-1 text-[var(--ink-muted)] disabled:opacity-25"
                           title="Вверх"
                         >
                           <ChevronUp className="w-4 h-4" />
@@ -385,7 +385,7 @@ export default function EditorPage({ quizId }) {
                           type="button"
                           disabled={idx === questions.length - 1}
                           onClick={() => moveQuestion(idx, 1)}
-                          className="p-1 text-[#939db2] disabled:opacity-25"
+                          className="p-1 text-[var(--ink-muted)] disabled:opacity-25"
                           title="Вниз"
                         >
                           <ChevronDown className="w-4 h-4" />
@@ -393,7 +393,7 @@ export default function EditorPage({ quizId }) {
                         <button
                           type="button"
                           onClick={() => duplicateQuestion(idx)}
-                          className="p-1 text-[#939db2]"
+                          className="p-1 text-[var(--ink-muted)]"
                           title="Дублировать"
                         >
                           <Copy className="w-3.5 h-3.5" />
@@ -402,7 +402,7 @@ export default function EditorPage({ quizId }) {
                           type="button"
                           disabled={questions.length <= 1}
                           onClick={() => removeQuestion(idx)}
-                          className="p-1 text-[#e55353] disabled:opacity-25"
+                          className="p-1 text-[var(--signal-wrong)] disabled:opacity-25"
                           title="Удалить"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -421,10 +421,10 @@ export default function EditorPage({ quizId }) {
           <section className="lg:col-span-8 surface-panel rounded-3xl p-5 sm:p-6 space-y-5">
             {/* Question type selector */}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="font-display text-sm text-[#f2a93b]">
+              <span className="font-display text-sm text-[var(--accent-amber)]">
                 Вопрос #{selectedIndex + 1}
               </span>
-              <div className="inline-flex rounded-xl p-1 bg-[#131720] border border-[#2c3547]">
+              <div className="inline-flex rounded-xl p-1 bg-[var(--bg-input)] border border-[var(--border-hairline)]">
                 {[
                   { id: 'single', label: 'Один вариант' },
                   { id: 'multiple', label: 'Несколько' },
@@ -436,8 +436,8 @@ export default function EditorPage({ quizId }) {
                     onClick={() => changeQuestionType(t.id)}
                     className={`btn-tactile px-3 py-1.5 rounded-lg text-xs font-medium ${
                       activeQuestion.type === t.id
-                        ? 'bg-[#2a3245] text-[#f2efe9]'
-                        : 'text-[#939db2]'
+                        ? 'bg-[var(--bg-elevated)] text-[var(--ink-primary)]'
+                        : 'text-[var(--ink-muted)]'
                     }`}
                   >
                     {t.label}
@@ -448,7 +448,7 @@ export default function EditorPage({ quizId }) {
 
             {/* Question text */}
             <div>
-              <label className="block text-xs text-[#939db2] mb-2">Текст вопроса</label>
+              <label className="block text-xs text-[var(--ink-muted)] mb-2">Текст вопроса</label>
               <textarea
                 rows={3}
                 value={activeQuestion.text}
@@ -460,7 +460,7 @@ export default function EditorPage({ quizId }) {
 
             {/* Image attachment */}
             <div className="space-y-2">
-              <label className="block text-xs text-[#939db2]">Картинка (необязательно)</label>
+              <label className="block text-xs text-[var(--ink-muted)]">Картинка (необязательно)</label>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -469,7 +469,7 @@ export default function EditorPage({ quizId }) {
                 className="hidden"
               />
               {activeQuestion.imageUrl ? (
-                <div className="relative rounded-2xl overflow-hidden bg-[#12151c] border border-[#2c3547] p-3 flex items-center justify-center">
+                <div className="relative rounded-2xl overflow-hidden bg-[var(--bg-stage)] border border-[var(--border-hairline)] p-3 flex items-center justify-center">
                   <img
                     src={activeQuestion.imageUrl}
                     alt="Превью"
@@ -478,7 +478,7 @@ export default function EditorPage({ quizId }) {
                   <button
                     type="button"
                     onClick={() => updateQuestion({ imageUrl: '' })}
-                    className="btn-tactile absolute top-3 right-3 bg-[#12151c]/90 border border-[#2c3547] rounded-xl px-3 py-1.5 text-xs text-[#e55353] flex items-center gap-1"
+                    className="btn-tactile absolute top-3 right-3 surface-header border border-[var(--border-hairline)] rounded-xl px-3 py-1.5 text-xs text-[var(--signal-wrong)] flex items-center gap-1"
                   >
                     <X className="w-3.5 h-3.5" /> Удалить
                   </button>
@@ -488,7 +488,7 @@ export default function EditorPage({ quizId }) {
                   type="button"
                   disabled={uploading}
                   onClick={() => fileInputRef.current?.click()}
-                  className="btn-tactile w-full rounded-2xl border border-dashed border-[#3d4961] bg-[#131720] py-5 text-sm text-[#939db2] flex items-center justify-center gap-2"
+                  className="btn-tactile w-full rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-input)] py-5 text-sm text-[var(--ink-muted)] flex items-center justify-center gap-2"
                 >
                   <ImageIcon className="w-4 h-4" />
                   {uploading ? 'Загружаем картинку…' : 'Выбрать картинку с устройства'}
@@ -500,7 +500,7 @@ export default function EditorPage({ quizId }) {
             {activeQuestion.type !== 'text' ? (
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs text-[#939db2]">
+                  <label className="text-xs text-[var(--ink-muted)]">
                     Варианты ответа (отметьте правильные)
                   </label>
                   {activeQuestion.options.length < 8 && (
@@ -509,7 +509,7 @@ export default function EditorPage({ quizId }) {
                       onClick={() =>
                         updateQuestion({ options: [...activeQuestion.options, ''] })
                       }
-                      className="text-xs text-[#f2a93b] font-medium"
+                      className="text-xs text-[var(--accent-amber)] font-medium"
                     >
                       + Добавить вариант
                     </button>
@@ -535,8 +535,8 @@ export default function EditorPage({ quizId }) {
                           }}
                           className={`btn-tactile w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
                             isRight
-                              ? 'bg-[#34c77b] border-[#34c77b] text-[#0c1a12]'
-                              : 'bg-[#131720] border-[#2c3547] text-[#939db2]'
+                              ? 'bg-[var(--signal-correct)] border-[var(--signal-correct)] text-[var(--signal-correct-ink)]'
+                              : 'bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--ink-muted)]'
                           }`}
                           title="Отметить как правильный"
                         >
@@ -568,7 +568,7 @@ export default function EditorPage({ quizId }) {
                                 correct: nextCorrect.length ? nextCorrect : [0]
                               });
                             }}
-                            className="p-2 text-[#626d84] hover:text-[#e55353]"
+                            className="p-2 text-[var(--ink-subtle)] hover:text-[var(--signal-wrong)]"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -581,7 +581,7 @@ export default function EditorPage({ quizId }) {
             ) : (
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs text-[#939db2]">
+                  <label className="text-xs text-[var(--ink-muted)]">
                     Правильные варианты текста (регистр и буква «ё» не важны)
                   </label>
                   <button
@@ -589,7 +589,7 @@ export default function EditorPage({ quizId }) {
                     onClick={() =>
                       updateQuestion({ correct: [...activeQuestion.correct, ''] })
                     }
-                    className="text-xs text-[#f2a93b] font-medium"
+                    className="text-xs text-[var(--accent-amber)] font-medium"
                   >
                     + Добавить синоним
                   </button>
@@ -617,7 +617,7 @@ export default function EditorPage({ quizId }) {
                               correct: activeQuestion.correct.filter((_, i) => i !== idx)
                             })
                           }
-                          className="p-2 text-[#626d84] hover:text-[#e55353]"
+                          className="p-2 text-[var(--ink-subtle)] hover:text-[var(--signal-wrong)]"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -629,9 +629,9 @@ export default function EditorPage({ quizId }) {
             )}
 
             {/* Timer & Points */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#2c3547]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[var(--border-hairline)]">
               <div>
-                <label className="block text-xs text-[#939db2] mb-2">Время на ответ (сек)</label>
+                <label className="block text-xs text-[var(--ink-muted)] mb-2">Время на ответ (сек)</label>
                 <div className="flex items-center gap-2">
                   <input
                     type="number"
@@ -651,8 +651,8 @@ export default function EditorPage({ quizId }) {
                         onClick={() => updateQuestion({ timeLimit: sec })}
                         className={`btn-tactile px-2.5 py-1.5 rounded-lg text-xs border ${
                           activeQuestion.timeLimit === sec
-                            ? 'bg-[#252016] border-[#f2a93b] text-[#f2efe9]'
-                            : 'bg-[#131720] border-[#2c3547] text-[#939db2]'
+                            ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)] text-[var(--ink-primary)]'
+                            : 'bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--ink-muted)]'
                         }`}
                       >
                         {sec}с
@@ -663,7 +663,7 @@ export default function EditorPage({ quizId }) {
               </div>
 
               <div>
-                <label className="block text-xs text-[#939db2] mb-2">Базовые баллы</label>
+                <label className="block text-xs text-[var(--ink-muted)] mb-2">Базовые баллы</label>
                 <div className="flex items-center gap-2">
                   <input
                     type="number"
@@ -682,8 +682,8 @@ export default function EditorPage({ quizId }) {
                         onClick={() => updateQuestion({ points: pts })}
                         className={`btn-tactile px-2.5 py-1.5 rounded-lg text-xs border ${
                           activeQuestion.points === pts
-                            ? 'bg-[#252016] border-[#f2a93b] text-[#f2efe9]'
-                            : 'bg-[#131720] border-[#2c3547] text-[#939db2]'
+                            ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)] text-[var(--ink-primary)]'
+                            : 'bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--ink-muted)]'
                         }`}
                       >
                         {pts}
@@ -696,7 +696,7 @@ export default function EditorPage({ quizId }) {
 
             {/* Explanation */}
             <div>
-              <label className="block text-xs text-[#939db2] mb-2">
+              <label className="block text-xs text-[var(--ink-muted)] mb-2">
                 Пояснение к ответу (показывается участникам при разборе)
               </label>
               <textarea

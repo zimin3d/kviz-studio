@@ -16,6 +16,7 @@ import { getSocket } from '../lib/socket.js';
 import { useCountdown } from '../lib/useCountdown.js';
 import { navigate } from '../App.jsx';
 import LeaderboardView from '../components/LeaderboardView.jsx';
+import { applyTheme, getSavedTheme } from '../lib/themes.js';
 
 const SESSION_KEY = 'kviz_player_session';
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
@@ -64,6 +65,12 @@ export default function PlayerPage() {
     gameState?.phase,
     gameState?.serverTime
   );
+
+  // Apply synchronized room theme (falls back to local saved theme outside room)
+  useEffect(() => {
+    const activeTheme = gameState?.settings?.theme || roomInfo?.theme || getSavedTheme();
+    applyTheme(activeTheme, false);
+  }, [gameState?.settings?.theme, roomInfo?.theme]);
 
   // Sync draft state when question changes
   useEffect(() => {
@@ -283,21 +290,21 @@ export default function PlayerPage() {
       <div className="app-shell flex flex-col justify-between px-5 py-6 max-w-md mx-auto">
         <header className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#f2a93b]" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-amber)]" />
             <span className="font-display text-sm tracking-tight">Квиз-студия</span>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => navigate('/screen')}
-              className="text-xs text-[#939db2] underline underline-offset-4 py-1 px-2"
+              className="text-xs text-[var(--ink-muted)] underline underline-offset-4 py-1 px-2"
             >
               Экран ТВ
             </button>
             <button
               type="button"
               onClick={() => navigate('/host')}
-              className="text-xs text-[#939db2] underline underline-offset-4 py-1 px-2"
+              className="text-xs text-[var(--ink-muted)] underline underline-offset-4 py-1 px-2"
             >
               Я ведущий
             </button>
@@ -311,7 +318,7 @@ export default function PlayerPage() {
                 <h1 className="font-display text-2xl sm:text-3xl leading-snug">
                   Подключиться к игре
                 </h1>
-                <p className="text-sm text-[#939db2] mt-2">
+                <p className="text-sm text-[var(--ink-muted)] mt-2">
                   Введите код комнаты, который назвал ведущий, или перейдите по его ссылке.
                 </p>
               </div>
@@ -324,7 +331,7 @@ export default function PlayerPage() {
                 className="space-y-4"
               >
                 <div>
-                  <label className="block text-xs text-[#939db2] mb-2">Код комнаты</label>
+                  <label className="block text-xs text-[var(--ink-muted)] mb-2">Код комнаты</label>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -340,7 +347,7 @@ export default function PlayerPage() {
                 </div>
 
                 {error && (
-                  <div className="flex items-center gap-2 text-sm text-[#e55353] bg-[#e55353]/10 border border-[#e55353]/30 rounded-xl px-3.5 py-2.5">
+                  <div className="flex items-center gap-2 text-sm text-[var(--signal-wrong)] bg-[var(--signal-wrong-bg)] border border-[var(--signal-wrong)]/30 rounded-xl px-3.5 py-2.5">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{error}</span>
                   </div>
@@ -364,14 +371,14 @@ export default function PlayerPage() {
                     setStep('code');
                     setError('');
                   }}
-                  className="text-xs text-[#939db2] mb-3 inline-block"
+                  className="text-xs text-[var(--ink-muted)] mb-3 inline-block"
                 >
                   ← Другой код ({roomInfo?.code})
                 </button>
                 <h1 className="font-display text-xl sm:text-2xl leading-snug">
                   {roomInfo?.quizTitle}
                 </h1>
-                <p className="text-sm text-[#939db2] mt-1.5">
+                <p className="text-sm text-[var(--ink-muted)] mt-1.5">
                   {roomInfo?.mode === 'team'
                     ? 'Командная игра — укажите имя и выберите или создайте команду.'
                     : 'Индивидуальная игра — представьтесь, чтобы войти в лобби.'}
@@ -380,7 +387,7 @@ export default function PlayerPage() {
 
               <form onSubmit={handleJoinGame} className="space-y-5">
                 <div>
-                  <label className="block text-xs text-[#939db2] mb-2">Ваше имя</label>
+                  <label className="block text-xs text-[var(--ink-muted)] mb-2">Ваше имя</label>
                   <input
                     type="text"
                     maxLength={32}
@@ -396,7 +403,7 @@ export default function PlayerPage() {
                 {roomInfo?.mode === 'team' && (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
-                      <label className="text-xs text-[#939db2]">Команда</label>
+                      <label className="text-xs text-[var(--ink-muted)]">Команда</label>
                       {roomInfo.teams.length > 0 && (
                         <button
                           type="button"
@@ -404,7 +411,7 @@ export default function PlayerPage() {
                             setCreatingTeam((v) => !v);
                             setSelectedTeamId('');
                           }}
-                          className="text-xs text-[#f2a93b] font-medium flex items-center gap-1"
+                          className="text-xs text-[var(--accent-amber)] font-medium flex items-center gap-1"
                         >
                           {creatingTeam ? 'Выбрать существующую' : '+ Создать новую'}
                         </button>
@@ -422,7 +429,7 @@ export default function PlayerPage() {
                               onClick={() => setSelectedTeamId(t.id)}
                               className={`btn-tactile flex items-center justify-between rounded-2xl px-4 py-3.5 border text-left ${
                                 active
-                                  ? 'bg-[#24211a] border-[#f2a93b]'
+                                  ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)]'
                                   : 'surface-panel'
                               }`}
                             >
@@ -433,7 +440,7 @@ export default function PlayerPage() {
                                 />
                                 <span className="font-medium truncate">{t.name}</span>
                               </div>
-                              <span className="text-xs text-[#939db2] shrink-0">
+                              <span className="text-xs text-[var(--ink-muted)] shrink-0">
                                 {t.memberCount} уч.
                               </span>
                             </button>
@@ -451,14 +458,14 @@ export default function PlayerPage() {
                           placeholder="Название новой команды"
                           className="input-field w-full rounded-2xl px-4 py-3.5"
                         />
-                        <Plus className="w-4 h-4 text-[#939db2] absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Plus className="w-4 h-4 text-[var(--ink-muted)] absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                       </div>
                     )}
                   </div>
                 )}
 
                 {error && (
-                  <div className="flex items-center gap-2 text-sm text-[#e55353] bg-[#e55353]/10 border border-[#e55353]/30 rounded-xl px-3.5 py-2.5">
+                  <div className="flex items-center gap-2 text-sm text-[var(--signal-wrong)] bg-[var(--signal-wrong-bg)] border border-[var(--signal-wrong)]/30 rounded-xl px-3.5 py-2.5">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{error}</span>
                   </div>
@@ -476,7 +483,7 @@ export default function PlayerPage() {
           )}
         </main>
 
-        <footer className="text-center text-xs text-[#8a95ab]">
+        <footer className="text-center text-xs text-[var(--ink-subtle)]">
           Работает прямо в браузере смартфона
         </footer>
       </div>
@@ -493,14 +500,14 @@ export default function PlayerPage() {
   return (
     <div className="app-shell flex flex-col max-w-lg mx-auto">
       {/* Top status bar */}
-      <header className="sticky top-0 z-20 bg-[#12151c]/95 backdrop-blur border-b border-[#2c3547]">
+      <header className="sticky top-0 z-20 surface-header backdrop-blur border-b border-[var(--border-hairline)]">
         <div className="px-4 py-3 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="font-medium text-sm truncate">{me?.name}</span>
               {myTeam && (
                 <span
-                  className="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-[#1a1f29] border border-[#2c3547] truncate max-w-[130px]"
+                  className="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-[var(--bg-panel)] border border-[var(--border-hairline)] truncate max-w-[130px]"
                 >
                   <span
                     className="w-2 h-2 rounded-full shrink-0"
@@ -510,7 +517,7 @@ export default function PlayerPage() {
                 </span>
               )}
             </div>
-            <div className="text-xs text-[#939db2] mt-0.5">
+            <div className="text-xs text-[var(--ink-muted)] mt-0.5">
               {phase === 'LOBBY'
                 ? `Комната ${gameState.code}`
                 : phase === 'FINISHED'
@@ -524,10 +531,10 @@ export default function PlayerPage() {
               <div
                 className={`font-display tabular-nums text-base px-3 py-1 rounded-xl flex items-center gap-1.5 ${
                   gameState.isPaused
-                    ? 'bg-[#232a38] text-[#a3aec2]'
+                    ? 'bg-[var(--bg-elevated)] text-[var(--ink-muted)]'
                     : isLowTime
-                      ? 'bg-[#e55353]/20 text-[#e55353]'
-                      : 'bg-[#1a1f29] text-[#f2a93b]'
+                      ? 'bg-[var(--signal-wrong-bg)] text-[var(--signal-wrong)]'
+                      : 'bg-[var(--bg-panel)] text-[var(--accent-amber)]'
                 }`}
               >
                 {gameState.isPaused ? <Pause className="w-3.5 h-3.5" /> : <Clock className="w-3.5 h-3.5" />}
@@ -536,27 +543,27 @@ export default function PlayerPage() {
             )}
 
             <div className="text-right">
-              <div className="font-display tabular-nums text-sm text-[#f2efe9]">{me?.score ?? 0}</div>
-              <div className="text-[10px] text-[#a3aec2]">очков</div>
+              <div className="font-display tabular-nums text-sm text-[var(--ink-primary)]">{me?.score ?? 0}</div>
+              <div className="text-[10px] text-[var(--ink-muted)]">очков</div>
             </div>
           </div>
         </div>
 
         {/* Thin timer progress bar */}
         {phase === 'QUESTION' && (
-          <div className="h-1 bg-[#1a1f29] w-full overflow-hidden">
+          <div className="h-1 bg-[var(--bg-panel)] w-full overflow-hidden">
             <div
               className="h-full transition-[width] duration-100 ease-linear"
               style={{
                 width: `${progressPct}%`,
-                backgroundColor: isLowTime ? '#e55353' : '#f2a93b'
+                backgroundColor: isLowTime ? 'var(--signal-wrong)' : 'var(--accent-amber)'
               }}
             />
           </div>
         )}
 
         {!connected && (
-          <div className="bg-[#e55353]/20 text-[#f2efe9] text-xs text-center py-1.5 px-3">
+          <div className="bg-[var(--signal-wrong-bg)] text-[var(--ink-primary)] text-xs text-center py-1.5 px-3">
             Потеряна связь с сервером — переподключаемся…
           </div>
         )}
@@ -567,24 +574,24 @@ export default function PlayerPage() {
         {phase === 'LOBBY' && (
           <div className="my-auto space-y-6 animate-stage-in">
             <div className="surface-panel rounded-3xl p-6 text-center space-y-3">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#f2a93b]/15 text-[#f2a93b] text-xs font-medium">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent-amber)] text-xs font-medium">
                 <Sparkles className="w-3.5 h-3.5" />
                 Вы в игре
               </div>
               <h1 className="font-display text-xl leading-snug">{gameState.quizTitle}</h1>
-              <p className="text-sm text-[#939db2]">
+              <p className="text-sm text-[var(--ink-muted)]">
                 Ждём, пока ведущий запустит первый вопрос. Не закрывайте вкладку.
               </p>
 
-              <div className="pt-2 flex items-center justify-center gap-2 text-sm text-[#f2efe9]">
-                <Users className="w-4 h-4 text-[#939db2]" />
+              <div className="pt-2 flex items-center justify-center gap-2 text-sm text-[var(--ink-primary)]">
+                <Users className="w-4 h-4 text-[var(--ink-muted)]" />
                 <span>Участников в лобби: {gameState.lobbyCount}</span>
               </div>
             </div>
 
             {settings.mode === 'team' && gameState.lobbyTeams?.length > 0 && (
               <div className="space-y-2">
-                <div className="text-xs text-[#939db2] px-1">Команды в комнате</div>
+                <div className="text-xs text-[var(--ink-muted)] px-1">Команды в комнате</div>
                 <div className="grid grid-cols-1 gap-2">
                   {gameState.lobbyTeams.map((t) => (
                     <div
@@ -598,7 +605,7 @@ export default function PlayerPage() {
                         />
                         <span className="text-sm font-medium truncate">{t.name}</span>
                       </div>
-                      <span className="text-xs text-[#939db2]">{t.memberCount} уч.</span>
+                      <span className="text-xs text-[var(--ink-muted)]">{t.memberCount} уч.</span>
                     </div>
                   ))}
                 </div>
@@ -608,7 +615,7 @@ export default function PlayerPage() {
             <button
               type="button"
               onClick={leaveRoom}
-              className="btn-tactile btn-secondary w-full rounded-2xl py-3 text-sm text-[#939db2] flex items-center justify-center gap-2"
+              className="btn-tactile btn-secondary w-full rounded-2xl py-3 text-sm text-[var(--ink-muted)] flex items-center justify-center gap-2"
             >
               <LogOut className="w-4 h-4" />
               Выйти из комнаты
@@ -619,14 +626,14 @@ export default function PlayerPage() {
         {phase === 'QUESTION' && question && (
           <div className="space-y-5 flex-1 flex flex-col animate-stage-in">
             {gameState.isPaused && (
-              <div className="rounded-2xl bg-[#f2a93b]/15 border border-[#f2a93b]/40 px-4 py-3 text-sm text-[#f2a93b] flex items-center gap-2">
+              <div className="rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent-amber)]/40 px-4 py-3 text-sm text-[var(--accent-amber)] flex items-center gap-2">
                 <Pause className="w-4 h-4 shrink-0" />
                 <span>Ведущий поставил таймер на паузу</span>
               </div>
             )}
 
             <div className="surface-panel rounded-3xl p-5 space-y-4">
-              <div className="flex items-center justify-between text-xs text-[#939db2]">
+              <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
                 <span>
                   {question.type === 'single'
                     ? 'Выберите один вариант'
@@ -642,7 +649,7 @@ export default function PlayerPage() {
               </h2>
 
               {question.imageUrl && (
-                <div className="rounded-2xl overflow-hidden bg-[#12151c] border border-[#2c3547]">
+                <div className="rounded-2xl overflow-hidden bg-[var(--bg-stage)] border border-[var(--border-hairline)]">
                   <img
                     src={question.imageUrl}
                     alt="Иллюстрация к вопросу"
@@ -665,26 +672,26 @@ export default function PlayerPage() {
                       onClick={() => sendAnswer(idx)}
                       className={`btn-tactile option-card w-full min-h-[58px] rounded-2xl px-4 py-3.5 border text-left flex items-center gap-3.5 ${
                         selected
-                          ? 'bg-[#252016] border-[#f2a93b] text-[#f2efe9]'
-                          : 'surface-panel text-[#f2efe9]'
+                          ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)] text-[var(--ink-primary)]'
+                          : 'surface-panel text-[var(--ink-primary)]'
                       }`}
                     >
                       <span
                         className={`font-display text-xs w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
                           selected
-                            ? 'bg-[#f2a93b] text-[#17130b]'
-                            : 'bg-[#232a38] text-[#939db2]'
+                            ? 'bg-[var(--accent-amber)] text-[var(--accent-amber-ink)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--ink-muted)]'
                         }`}
                       >
                         {LETTERS[idx] || idx + 1}
                       </span>
                       <span className="text-base leading-snug flex-1">{opt}</span>
-                      {selected && <Check className="w-5 h-5 text-[#f2a93b] shrink-0" />}
+                      {selected && <Check className="w-5 h-5 text-[var(--accent-amber)] shrink-0" />}
                     </button>
                   );
                 })}
                 {myAnswer && (
-                  <p className="text-xs text-center text-[#939db2] pt-1">
+                  <p className="text-xs text-center text-[var(--ink-muted)] pt-1">
                     Ответ принят. Можно изменить до окончания таймера.
                   </p>
                 )}
@@ -705,15 +712,15 @@ export default function PlayerPage() {
                         onClick={() => toggleMultiOption(idx)}
                         className={`btn-tactile option-card w-full min-h-[58px] rounded-2xl px-4 py-3.5 border text-left flex items-center gap-3.5 ${
                           checked
-                            ? 'bg-[#252016] border-[#f2a93b]'
+                            ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)]'
                             : 'surface-panel'
                         }`}
                       >
                         <span
                           className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${
                             checked
-                              ? 'bg-[#f2a93b] border-[#f2a93b] text-[#17130b]'
-                              : 'border-[#3d4961] bg-[#12151c]'
+                              ? 'bg-[var(--accent-amber)] border-[var(--accent-amber)] text-[var(--accent-amber-ink)]'
+                              : 'border-[var(--border-strong)] bg-[var(--bg-stage)]'
                           }`}
                         >
                           {checked && <Check className="w-4 h-4 stroke-[2.5]" />}
@@ -735,7 +742,7 @@ export default function PlayerPage() {
                 </button>
 
                 {submittedNotice && (
-                  <p className="text-xs text-center text-[#34c77b]">
+                  <p className="text-xs text-center text-[var(--signal-correct)]">
                     Ответ сохранён
                   </p>
                 )}
@@ -769,7 +776,7 @@ export default function PlayerPage() {
                   {myAnswer ? 'Обновить ответ' : 'Отправить ответ'}
                 </button>
                 {myAnswer && (
-                  <p className="text-xs text-center text-[#34c77b]">
+                  <p className="text-xs text-center text-[var(--signal-correct)]">
                     Ваш текущий ответ: «{myAnswer.value}»
                   </p>
                 )}
@@ -785,14 +792,14 @@ export default function PlayerPage() {
               <div
                 className={`rounded-3xl p-5 border flex items-center justify-between gap-3 ${
                   myAnswer.isCorrect
-                    ? 'bg-[#142920] border-[#34c77b]/50'
-                    : 'bg-[#2a1719] border-[#e55353]/50'
+                    ? 'bg-[var(--signal-correct-bg)] border-[var(--signal-correct)]/50'
+                    : 'bg-[var(--signal-wrong-bg)] border-[var(--signal-wrong)]/50'
                 }`}
               >
                 <div className="flex items-center gap-3">
                   <div
                     className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
-                      myAnswer.isCorrect ? 'bg-[#34c77b] text-[#0c1a12]' : 'bg-[#e55353] text-white'
+                      myAnswer.isCorrect ? 'bg-[var(--signal-correct)] text-[var(--signal-correct-ink)]' : 'bg-[var(--signal-wrong)] text-white'
                     }`}
                   >
                     {myAnswer.isCorrect ? <Check className="w-6 h-6 stroke-[2.5]" /> : <X className="w-6 h-6 stroke-[2.5]" />}
@@ -801,7 +808,7 @@ export default function PlayerPage() {
                     <div className="font-display text-base">
                       {myAnswer.isCorrect ? 'Верно!' : 'Неверно'}
                     </div>
-                    <div className="text-xs text-[#939db2] mt-0.5">
+                    <div className="text-xs text-[var(--ink-muted)] mt-0.5">
                       {myAnswer.isCorrect
                         ? `+${myAnswer.pointsEarned} баллов`
                         : '0 баллов за этот вопрос'}
@@ -810,15 +817,15 @@ export default function PlayerPage() {
                 </div>
                 <div className="text-right">
                   <div className="font-display text-lg">#{me?.rank}</div>
-                  <div className="text-[11px] text-[#939db2]">место</div>
+                  <div className="text-[11px] text-[var(--ink-muted)]">место</div>
                 </div>
               </div>
             ) : (
               <div className="rounded-3xl p-5 surface-panel flex items-center gap-3">
-                <Clock className="w-6 h-6 text-[#939db2] shrink-0" />
+                <Clock className="w-6 h-6 text-[var(--ink-muted)] shrink-0" />
                 <div>
                   <div className="font-display text-base">Ответ не отправлен</div>
-                  <div className="text-xs text-[#939db2] mt-0.5">0 баллов за этот вопрос</div>
+                  <div className="text-xs text-[var(--ink-muted)] mt-0.5">0 баллов за этот вопрос</div>
                 </div>
               </div>
             )}
@@ -842,22 +849,22 @@ export default function PlayerPage() {
                         key={idx}
                         className={`rounded-2xl px-4 py-3 border flex items-center justify-between gap-3 ${
                           isRight
-                            ? 'bg-[#142920] border-[#34c77b]/60'
+                            ? 'bg-[var(--signal-correct-bg)] border-[var(--signal-correct)]/60'
                             : picked
-                              ? 'bg-[#2a1719] border-[#e55353]/50'
-                              : 'bg-[#131720] border-[#2c3547]'
+                              ? 'bg-[var(--signal-wrong-bg)] border-[var(--signal-wrong)]/50'
+                              : 'bg-[var(--bg-input)] border-[var(--border-hairline)]'
                         }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <span className="font-display text-xs text-[#939db2] w-5 shrink-0">
+                          <span className="font-display text-xs text-[var(--ink-muted)] w-5 shrink-0">
                             {LETTERS[idx] || idx + 1}
                           </span>
                           <span className="text-sm leading-snug">{opt}</span>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs text-[#939db2]">{count}</span>
-                          {isRight && <Check className="w-4 h-4 text-[#34c77b]" />}
-                          {!isRight && picked && <X className="w-4 h-4 text-[#e55353]" />}
+                          <span className="text-xs text-[var(--ink-muted)]">{count}</span>
+                          {isRight && <Check className="w-4 h-4 text-[var(--signal-correct)]" />}
+                          {!isRight && picked && <X className="w-4 h-4 text-[var(--signal-wrong)]" />}
                         </div>
                       </div>
                     );
@@ -866,13 +873,13 @@ export default function PlayerPage() {
               ) : (
                 <div className="space-y-2.5 text-sm">
                   {myAnswer && (
-                    <div className="rounded-2xl px-4 py-3 bg-[#131720] border border-[#2c3547]">
-                      <div className="text-xs text-[#939db2]">Ваш ответ</div>
+                    <div className="rounded-2xl px-4 py-3 bg-[var(--bg-input)] border border-[var(--border-hairline)]">
+                      <div className="text-xs text-[var(--ink-muted)]">Ваш ответ</div>
                       <div className="mt-0.5 font-medium">{String(myAnswer.value)}</div>
                     </div>
                   )}
-                  <div className="rounded-2xl px-4 py-3 bg-[#142920] border border-[#34c77b]/50">
-                    <div className="text-xs text-[#34c77b]">Правильный ответ</div>
+                  <div className="rounded-2xl px-4 py-3 bg-[var(--signal-correct-bg)] border border-[var(--signal-correct)]/50">
+                    <div className="text-xs text-[var(--signal-correct)]">Правильный ответ</div>
                     <div className="mt-0.5 font-medium">
                       {(question.correct || []).join(' / ')}
                     </div>
@@ -881,13 +888,13 @@ export default function PlayerPage() {
               )}
 
               {question.explanation && (
-                <div className="rounded-2xl bg-[#131720] border border-[#2c3547] p-4 text-sm text-[#c7cfde] leading-relaxed">
+                <div className="rounded-2xl bg-[var(--bg-input)] border border-[var(--border-hairline)] p-4 text-sm text-[var(--ink-primary)] leading-relaxed">
                   {question.explanation}
                 </div>
               )}
             </div>
 
-            <p className="text-xs text-center text-[#939db2]">
+            <p className="text-xs text-center text-[var(--ink-muted)]">
               Ожидаем следующий шаг от ведущего…
             </p>
           </div>
@@ -899,24 +906,24 @@ export default function PlayerPage() {
               <h1 className="font-display text-xl">
                 {phase === 'FINISHED' ? 'Итоги квиза' : 'Текущий рейтинг'}
               </h1>
-              <p className="text-xs text-[#939db2]">{gameState.quizTitle}</p>
+              <p className="text-xs text-[var(--ink-muted)]">{gameState.quizTitle}</p>
             </div>
 
             {phase === 'FINISHED' && me && (
               <div className="surface-panel rounded-3xl p-4 grid grid-cols-3 gap-2 text-center">
                 <div>
-                  <div className="font-display text-lg text-[#f2a93b]">#{me.rank}</div>
-                  <div className="text-[11px] text-[#939db2]">Ваше место</div>
+                  <div className="font-display text-lg text-[var(--accent-amber)]">#{me.rank}</div>
+                  <div className="text-[11px] text-[var(--ink-muted)]">Ваше место</div>
                 </div>
                 <div>
                   <div className="font-display text-lg">{me.score}</div>
-                  <div className="text-[11px] text-[#939db2]">Очков</div>
+                  <div className="text-[11px] text-[var(--ink-muted)]">Очков</div>
                 </div>
                 <div>
                   <div className="font-display text-lg">
                     {me.correctCount}/{totalQuestions}
                   </div>
-                  <div className="text-[11px] text-[#939db2]">Верно</div>
+                  <div className="text-[11px] text-[var(--ink-muted)]">Верно</div>
                 </div>
               </div>
             )}

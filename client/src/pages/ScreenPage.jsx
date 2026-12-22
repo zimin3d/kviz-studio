@@ -17,6 +17,8 @@ import { api } from '../lib/api.js';
 import { getSocket } from '../lib/socket.js';
 import { useCountdown } from '../lib/useCountdown.js';
 import { navigate } from '../App.jsx';
+import { applyTheme, getSavedTheme } from '../lib/themes.js';
+import { ThemeSelect } from '../components/ThemePicker.jsx';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
@@ -76,6 +78,7 @@ export default function ScreenPage() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [connected, setConnected] = useState(true);
+  const [localTheme, setLocalTheme] = useState(getSavedTheme);
 
   const audioCtxRef = useRef(null);
   const prevPhaseRef = useRef(null);
@@ -89,6 +92,12 @@ export default function ScreenPage() {
   );
 
   const secondsLeft = Math.ceil(displayMs / 1000);
+
+  // Sync theme with live room (or local preview on code-entry screen)
+  useEffect(() => {
+    const t = screenState?.settings?.theme || localTheme;
+    applyTheme(t, false);
+  }, [screenState?.settings?.theme, localTheme]);
 
   // Connect if ?room=XXXX is in URL
   useEffect(() => {
@@ -239,27 +248,36 @@ export default function ScreenPage() {
       <div className="app-shell flex flex-col justify-between px-8 py-8 max-w-2xl mx-auto">
         <header className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <span className="w-3 h-3 rounded-full bg-[#f2a93b]" />
+            <span className="w-3 h-3 rounded-full bg-[var(--accent-amber)]" />
             <span className="font-display text-base">Квиз-студия · Экран ТВ</span>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate('/')}
-            className="text-sm text-[#939db2] underline underline-offset-4"
-          >
-            Вход для игрока
-          </button>
+          <div className="flex items-center gap-3">
+            <ThemeSelect
+              value={localTheme}
+              onChange={(t) => {
+                setLocalTheme(t);
+                applyTheme(t, true);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="text-sm text-[var(--ink-muted)] underline underline-offset-4"
+            >
+              Вход для игрока
+            </button>
+          </div>
         </header>
 
         <main className="my-auto py-10 animate-stage-in">
           <div className="surface-panel rounded-3xl p-8 sm:p-10 space-y-6">
-            <div className="flex items-center gap-3 text-[#f2a93b]">
+            <div className="flex items-center gap-3 text-[var(--accent-amber)]">
               <Tv className="w-7 h-7" />
-              <h1 className="font-display text-2xl sm:text-3xl text-[#f2efe9]">
+              <h1 className="font-display text-2xl sm:text-3xl text-[var(--ink-primary)]">
                 Экран для проектора или ТВ
               </h1>
             </div>
-            <p className="text-base text-[#939db2]">
+            <p className="text-base text-[var(--ink-muted)]">
               Введите 4-значный код активной комнаты, чтобы вывести QR-код, вопросы, таймер и таблицу лидеров на большой экран.
             </p>
 
@@ -290,7 +308,7 @@ export default function ScreenPage() {
             </form>
 
             {error && (
-              <div className="flex items-center gap-2 text-sm text-[#e55353] bg-[#e55353]/10 border border-[#e55353]/30 rounded-xl px-4 py-3">
+              <div className="flex items-center gap-2 text-sm text-[var(--signal-wrong)] bg-[var(--signal-wrong-bg)] border border-[var(--signal-wrong)]/30 rounded-xl px-4 py-3">
                 <AlertCircle className="w-5 h-5 shrink-0" />
                 <span>{error}</span>
               </div>
@@ -298,7 +316,7 @@ export default function ScreenPage() {
           </div>
         </main>
 
-        <footer className="text-center text-sm text-[#8a95ab]">
+        <footer className="text-center text-sm text-[var(--ink-subtle)]">
           Совет: нажмите F11 или кнопку полного экрана в правом верхнем углу после входа
         </footer>
       </div>
@@ -339,12 +357,12 @@ export default function ScreenPage() {
   return (
     <div className="min-h-[100dvh] flex flex-col justify-between select-none">
       {/* Top Broadcast Bar */}
-      <header className="border-b border-[#2c3547] bg-[#12151c]/90 backdrop-blur">
+      <header className="border-b border-[var(--border-hairline)] surface-header backdrop-blur">
         <div className="max-w-[1600px] mx-auto px-6 xl:px-10 py-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
-            <span className="w-3 h-3 rounded-full bg-[#f2a93b] shrink-0" />
+            <span className="w-3 h-3 rounded-full bg-[var(--accent-amber)] shrink-0" />
             <span className="font-display text-lg xl:text-xl truncate">{quizTitle}</span>
-            <span className="px-3.5 py-1 rounded-full bg-[#1a1f29] border border-[#2c3547] text-sm text-[#939db2] shrink-0">
+            <span className="px-3.5 py-1 rounded-full bg-[var(--bg-panel)] border border-[var(--border-hairline)] text-sm text-[var(--ink-muted)] shrink-0">
               {phase === 'LOBBY'
                 ? 'Сбор участников'
                 : phase === 'QUESTION'
@@ -359,11 +377,11 @@ export default function ScreenPage() {
 
           <div className="flex items-center gap-3 shrink-0">
             {phase !== 'LOBBY' && (
-              <div className="hidden md:flex items-center gap-2.5 px-4 py-1.5 rounded-2xl bg-[#1a1f29] border border-[#2c3547] text-sm">
-                <span className="text-[#939db2]">{hostDisplay}</span>
+              <div className="hidden md:flex items-center gap-2.5 px-4 py-1.5 rounded-2xl bg-[var(--bg-panel)] border border-[var(--border-hairline)] text-sm">
+                <span className="text-[var(--ink-muted)]">{hostDisplay}</span>
                 <span className="text-[#3d4961]">·</span>
-                <span className="text-[#939db2]">Код</span>
-                <span className="font-display text-base text-[#f2a93b]">{code}</span>
+                <span className="text-[var(--ink-muted)]">Код</span>
+                <span className="font-display text-base text-[var(--accent-amber)]">{code}</span>
               </div>
             )}
 
@@ -373,8 +391,8 @@ export default function ScreenPage() {
               aria-label={soundEnabled ? 'Выключить звуковые сигналы' : 'Включить звуковые сигналы'}
               className={`btn-tactile rounded-xl px-3 py-2 border text-xs flex items-center gap-1.5 ${
                 soundEnabled
-                  ? 'bg-[#252016] border-[#f2a93b]/60 text-[#f2a93b]'
-                  : 'surface-panel text-[#a3aec2]'
+                  ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)]/60 text-[var(--accent-amber)]'
+                  : 'surface-panel text-[var(--ink-muted)]'
               }`}
               title={soundEnabled ? 'Выключить звуковые сигналы' : 'Включить звуковые сигналы'}
             >
@@ -386,7 +404,7 @@ export default function ScreenPage() {
               type="button"
               onClick={toggleFullscreen}
               aria-label={isFullscreen ? 'Выйти из полноэкранного режима' : 'Открыть на весь экран'}
-              className="btn-tactile surface-panel rounded-xl p-2 text-[#a3aec2]"
+              className="btn-tactile surface-panel rounded-xl p-2 text-[var(--ink-muted)]"
               title="На весь экран"
             >
               {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -396,19 +414,19 @@ export default function ScreenPage() {
 
         {/* Full-width stage countdown progress bar */}
         {phase === 'QUESTION' && (
-          <div className="h-2 bg-[#1a1f29] w-full overflow-hidden">
+          <div className="h-2 bg-[var(--bg-panel)] w-full overflow-hidden">
             <div
               className="h-full transition-[width] duration-100 ease-linear"
               style={{
                 width: `${progressPct}%`,
-                backgroundColor: isLowTime ? '#e55353' : '#f2a93b'
+                backgroundColor: isLowTime ? 'var(--signal-wrong)' : 'var(--accent-amber)'
               }}
             />
           </div>
         )}
 
         {!connected && (
-          <div className="bg-[#e55353]/20 text-center text-sm py-1.5">
+          <div className="bg-[var(--signal-wrong-bg)] text-center text-sm py-1.5">
             Потеряна связь с сервером — восстанавливаем подключение…
           </div>
         )}
@@ -421,7 +439,7 @@ export default function ScreenPage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch animate-stage-in">
             {/* Left QR & Join Instructions */}
             <div className="lg:col-span-5 surface-panel rounded-[2rem] p-8 xl:p-10 flex flex-col items-center justify-center text-center space-y-6">
-              <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#f2a93b]/15 text-[#f2a93b] text-sm font-medium">
+              <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-amber)] text-sm font-medium">
                 <Sparkles className="w-4 h-4" />
                 Сканируйте камерой смартфона
               </div>
@@ -437,10 +455,10 @@ export default function ScreenPage() {
               )}
 
               <div className="space-y-2">
-                <div className="text-sm text-[#939db2]">
-                  Или откройте <span className="text-[#f2efe9] font-medium">{hostDisplay}</span> и введите код:
+                <div className="text-sm text-[var(--ink-muted)]">
+                  Или откройте <span className="text-[var(--ink-primary)] font-medium">{hostDisplay}</span> и введите код:
                 </div>
-                <div className="font-display text-5xl xl:text-6xl text-[#f2a93b] tracking-[0.16em]">
+                <div className="font-display text-5xl xl:text-6xl text-[var(--accent-amber)] tracking-[0.16em]">
                   {code}
                 </div>
               </div>
@@ -448,27 +466,27 @@ export default function ScreenPage() {
 
             {/* Right Live Participants / Teams Roster */}
             <div className="lg:col-span-7 surface-panel rounded-[2rem] p-8 xl:p-10 flex flex-col justify-between space-y-6">
-              <div className="flex items-center justify-between gap-4 border-b border-[#2c3547] pb-5">
+              <div className="flex items-center justify-between gap-4 border-b border-[var(--border-hairline)] pb-5">
                 <div>
                   <h2 className="font-display text-2xl xl:text-3xl">
                     {isTeamMode ? 'Команды в игре' : 'Участники в лобби'}
                   </h2>
-                  <p className="text-sm text-[#939db2] mt-1">
+                  <p className="text-sm text-[var(--ink-muted)] mt-1">
                     {isTeamMode
                       ? 'Каждый заходит со своего телефона и выбирает или создаёт команду'
                       : 'Ждём всех участников перед стартом первого вопроса'}
                   </p>
                 </div>
-                <div className="px-5 py-3 rounded-2xl bg-[#232a38] border border-[#3d4961] text-center shrink-0">
-                  <div className="font-display text-2xl xl:text-3xl text-[#f2a93b]">
+                <div className="px-5 py-3 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-center shrink-0">
+                  <div className="font-display text-2xl xl:text-3xl text-[var(--accent-amber)]">
                     {leaderboard.players.length}
                   </div>
-                  <div className="text-xs text-[#939db2]">игроков</div>
+                  <div className="text-xs text-[var(--ink-muted)]">игроков</div>
                 </div>
               </div>
 
               {leaderboard.players.length === 0 ? (
-                <div className="my-auto py-14 text-center space-y-3 text-[#939db2]">
+                <div className="my-auto py-14 text-center space-y-3 text-[var(--ink-muted)]">
                   <Users className="w-12 h-12 mx-auto opacity-40" />
                   <p className="text-xl">Пока никто не подключился — станьте первым!</p>
                 </div>
@@ -477,7 +495,7 @@ export default function ScreenPage() {
                   {leaderboard.teams.map((team) => (
                     <div
                       key={team.id}
-                      className="rounded-2xl bg-[#131720] border border-[#2c3547] p-5 space-y-3 animate-stage-in"
+                      className="rounded-2xl bg-[var(--bg-input)] border border-[var(--border-hairline)] p-5 space-y-3 animate-stage-in"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-3 min-w-0">
@@ -487,7 +505,7 @@ export default function ScreenPage() {
                           />
                           <span className="font-display text-lg truncate">{team.name}</span>
                         </div>
-                        <span className="text-xs px-2.5 py-1 rounded-lg bg-[#1a1f29] text-[#939db2] shrink-0">
+                        <span className="text-xs px-2.5 py-1 rounded-lg bg-[var(--bg-panel)] text-[var(--ink-muted)] shrink-0">
                           {team.memberCount} уч.
                         </span>
                       </div>
@@ -495,7 +513,7 @@ export default function ScreenPage() {
                         {team.members.map((m) => (
                           <span
                             key={m.id}
-                            className="text-sm px-3 py-1 rounded-xl bg-[#1a1f29] border border-[#2c3547] text-[#f2efe9]"
+                            className="text-sm px-3 py-1 rounded-xl bg-[var(--bg-panel)] border border-[var(--border-hairline)] text-[var(--ink-primary)]"
                           >
                             {m.name}
                           </span>
@@ -509,11 +527,11 @@ export default function ScreenPage() {
                   {leaderboard.players.map((p) => (
                     <div
                       key={p.id}
-                      className="rounded-2xl bg-[#131720] border border-[#2c3547] px-5 py-3 text-lg font-medium flex items-center gap-2.5 animate-stage-in"
+                      className="rounded-2xl bg-[var(--bg-input)] border border-[var(--border-hairline)] px-5 py-3 text-lg font-medium flex items-center gap-2.5 animate-stage-in"
                     >
                       <span
                         className={`w-2.5 h-2.5 rounded-full ${
-                          p.connected ? 'bg-[#34c77b]' : 'bg-[#626d84]'
+                          p.connected ? 'bg-[var(--signal-correct)]' : 'bg-[#626d84]'
                         }`}
                       />
                       <span>{p.name}</span>
@@ -522,7 +540,7 @@ export default function ScreenPage() {
                 </div>
               )}
 
-              <div className="text-sm text-[#626d84] pt-2">
+              <div className="text-sm text-[var(--ink-subtle)] pt-2">
                 {isTeamMode
                   ? `Подсчёт очков команды: ${
                       settings.teamScoring === 'sum' ? 'сумма баллов участников' : 'средний балл участников'
@@ -547,16 +565,16 @@ export default function ScreenPage() {
                       ? 'Несколько верных вариантов'
                       : 'Текстовый ответ'}
                 </span>
-                <span className="px-4 py-2 rounded-2xl surface-panel font-display text-base text-[#f2a93b]">
+                <span className="px-4 py-2 rounded-2xl surface-panel font-display text-base text-[var(--accent-amber)]">
                   {question.points} баллов
                 </span>
               </div>
 
               <div className="flex items-center gap-4">
                 <div className="px-5 py-2.5 rounded-2xl surface-panel flex items-center gap-3">
-                  <Users className="w-5 h-5 text-[#939db2]" />
-                  <span className="text-base text-[#939db2]">Ответили:</span>
-                  <span className="font-display text-xl text-[#f2efe9]">
+                  <Users className="w-5 h-5 text-[var(--ink-muted)]" />
+                  <span className="text-base text-[var(--ink-muted)]">Ответили:</span>
+                  <span className="font-display text-xl text-[var(--ink-primary)]">
                     {stats?.answeredCount ?? 0} / {stats?.totalPlayers ?? 0}
                   </span>
                 </div>
@@ -565,10 +583,10 @@ export default function ScreenPage() {
                   <div
                     className={`font-display tabular-nums text-3xl xl:text-4xl px-6 py-2.5 rounded-2xl flex items-center gap-2.5 border ${
                       screenState.isPaused
-                        ? 'bg-[#232a38] border-[#3d4961] text-[#939db2]'
+                        ? 'bg-[var(--bg-elevated)] border-[var(--border-strong)] text-[var(--ink-muted)]'
                         : isLowTime
-                          ? 'bg-[#e55353]/20 border-[#e55353]/60 text-[#e55353]'
-                          : 'bg-[#242016] border-[#f2a93b]/60 text-[#f2a93b]'
+                          ? 'bg-[var(--signal-wrong-bg)] border-[var(--signal-wrong)]/60 text-[var(--signal-wrong)]'
+                          : 'bg-[var(--accent-surface)] border-[var(--accent-amber)]/60 text-[var(--accent-amber)]'
                     }`}
                   >
                     {screenState.isPaused ? (
@@ -597,7 +615,7 @@ export default function ScreenPage() {
               </div>
 
               {question.imageUrl && (
-                <div className="lg:col-span-5 rounded-2xl overflow-hidden bg-[#12151c] border border-[#2c3547] p-2 flex items-center justify-center">
+                <div className="lg:col-span-5 rounded-2xl overflow-hidden bg-[var(--bg-stage)] border border-[var(--border-hairline)] p-2 flex items-center justify-center">
                   <img
                     src={question.imageUrl}
                     alt="Иллюстрация к вопросу"
@@ -623,8 +641,8 @@ export default function ScreenPage() {
                       className={`relative overflow-hidden rounded-3xl p-6 xl:p-7 border transition-all ${
                         isReveal
                           ? isCorrect
-                            ? 'bg-[#142920] border-[#34c77b] shadow-lg'
-                            : 'bg-[#151922] border-[#252d3d] opacity-60'
+                            ? 'bg-[var(--signal-correct-bg)] border-[var(--signal-correct)] shadow-lg'
+                            : 'bg-[var(--bg-input)] border-[var(--border-hairline)] opacity-60'
                           : 'surface-panel'
                       }`}
                     >
@@ -643,8 +661,8 @@ export default function ScreenPage() {
                           <span
                             className={`font-display text-lg xl:text-xl w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
                               isCorrect
-                                ? 'bg-[#34c77b] text-[#0c1a12]'
-                                : 'bg-[#232a38] text-[#f2a93b]'
+                                ? 'bg-[var(--signal-correct)] text-[var(--signal-correct-ink)]'
+                                : 'bg-[var(--bg-elevated)] text-[var(--accent-amber)]'
                             }`}
                           >
                             {isCorrect ? (
@@ -663,7 +681,7 @@ export default function ScreenPage() {
                             <div className="font-display text-xl xl:text-2xl">
                               {count}
                             </div>
-                            <div className="text-xs text-[#939db2]">
+                            <div className="text-xs text-[var(--ink-muted)]">
                               {stats?.answeredCount ? `${pct}%` : '0%'}
                             </div>
                           </div>
@@ -674,30 +692,30 @@ export default function ScreenPage() {
                 })}
               </div>
             ) : phase === 'QUESTION' ? (
-              <div className="surface-panel rounded-3xl p-7 text-center text-xl text-[#939db2]">
+              <div className="surface-panel rounded-3xl p-7 text-center text-xl text-[var(--ink-muted)]">
                 Введите ваш ответ в текстовое поле на экране смартфона
               </div>
             ) : (
-              <div className="rounded-3xl bg-[#142920] border border-[#34c77b] p-7 xl:p-8 flex flex-wrap items-center justify-between gap-4">
+              <div className="rounded-3xl bg-[var(--signal-correct-bg)] border border-[var(--signal-correct)] p-7 xl:p-8 flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <div className="text-sm text-[#34c77b] font-medium">Правильный ответ</div>
+                  <div className="text-sm text-[var(--signal-correct)] font-medium">Правильный ответ</div>
                   <div className="font-display text-2xl xl:text-3xl mt-1">
                     {(question.correct || []).join('  /  ')}
                   </div>
                 </div>
-                <div className="px-5 py-3 rounded-2xl bg-[#0e1f18] border border-[#34c77b]/40 text-right">
-                  <div className="font-display text-2xl text-[#34c77b]">
+                <div className="px-5 py-3 rounded-2xl bg-[var(--bg-stage)] border border-[var(--signal-correct)]/40 text-right">
+                  <div className="font-display text-2xl text-[var(--signal-correct)]">
                     {stats?.correctCount ?? 0} из {stats?.answeredCount ?? 0}
                   </div>
-                  <div className="text-xs text-[#939db2]">ответили верно</div>
+                  <div className="text-xs text-[var(--ink-muted)]">ответили верно</div>
                 </div>
               </div>
             )}
 
             {/* Explanation banner during REVIEW */}
             {phase === 'REVIEW' && question.explanation && (
-              <div className="rounded-3xl bg-[#242016] border border-[#f2a93b]/45 px-7 py-5 text-lg xl:text-xl text-[#f2efe9] leading-relaxed">
-                <span className="text-[#f2a93b] font-semibold mr-2">Пояснение:</span>
+              <div className="rounded-3xl bg-[var(--accent-surface)] border border-[var(--accent-amber)]/45 px-7 py-5 text-lg xl:text-xl text-[var(--ink-primary)] leading-relaxed">
+                <span className="text-[var(--accent-amber)] font-semibold mr-2">Пояснение:</span>
                 {question.explanation}
               </div>
             )}
@@ -717,7 +735,7 @@ export default function ScreenPage() {
                     ? 'Рейтинг команд'
                     : 'Таблица лидеров'}
               </h1>
-              <p className="text-base text-[#939db2]">
+              <p className="text-base text-[var(--ink-muted)]">
                 {isTeamMode
                   ? settings.teamScoring === 'sum'
                     ? 'Командный зачёт (сумма очков участников)'
@@ -738,10 +756,10 @@ export default function ScreenPage() {
                       ? 'md:min-h-[190px]'
                       : 'md:min-h-[165px]';
                   const cardStyle = isFirst
-                    ? 'border-[#f2a93b] bg-[#252016] shadow-2xl'
+                    ? 'border-[var(--accent-amber)] bg-[var(--accent-surface)] shadow-2xl'
                     : isSecond
-                      ? 'border-[#9fb0cc]/50 bg-[#1c212c]'
-                      : 'border-[#c48358]/50 bg-[#201c1a]';
+                      ? 'border-[#9fb0cc]/50 bg-[var(--podium-2-bg)]'
+                      : 'border-[#c48358]/50 bg-[var(--podium-3-bg)]';
 
                   return (
                     <div
@@ -749,10 +767,10 @@ export default function ScreenPage() {
                       className={`rounded-3xl border-2 p-6 flex flex-col justify-between text-center ${heightClass} ${cardStyle}`}
                     >
                       <div className="flex flex-col items-center gap-1.5">
-                        {isFirst && <Trophy className="w-9 h-9 text-[#f2a93b]" />}
+                        {isFirst && <Trophy className="w-9 h-9 text-[var(--accent-amber)]" />}
                         <span
                           className={`font-display text-2xl ${
-                            isFirst ? 'text-[#f2a93b]' : 'text-[#939db2]'
+                            isFirst ? 'text-[var(--accent-amber)]' : 'text-[var(--ink-muted)]'
                           }`}
                         >
                           #{entry.rank}
@@ -764,11 +782,11 @@ export default function ScreenPage() {
                           {entry.name}
                         </div>
                         {isTeamMode && entry.members?.length > 0 && (
-                          <div className="text-xs text-[#939db2] line-clamp-2">
+                          <div className="text-xs text-[var(--ink-muted)] line-clamp-2">
                             {entry.members.map((m) => m.name).join(', ')}
                           </div>
                         )}
-                        <div className="font-display text-2xl xl:text-3xl text-[#f2a93b] pt-1">
+                        <div className="font-display text-2xl xl:text-3xl text-[var(--accent-amber)] pt-1">
                           {entry.score}
                         </div>
                       </div>
@@ -785,14 +803,14 @@ export default function ScreenPage() {
                   key={entry.id}
                   className={`rounded-2xl px-6 py-4 border flex items-center justify-between gap-4 ${
                     entry.rank === 1
-                      ? 'bg-[#252016] border-[#f2a93b]/70'
+                      ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)]/70'
                       : 'surface-panel'
                   }`}
                 >
                   <div className="flex items-center gap-4 min-w-0">
                     <span
                       className={`font-display text-xl w-9 text-center shrink-0 ${
-                        entry.rank === 1 ? 'text-[#f2a93b]' : 'text-[#939db2]'
+                        entry.rank === 1 ? 'text-[var(--accent-amber)]' : 'text-[var(--ink-muted)]'
                       }`}
                     >
                       {entry.rank}
@@ -810,12 +828,12 @@ export default function ScreenPage() {
                         {entry.name}
                       </div>
                       {isTeamMode && entry.members?.length > 0 && (
-                        <div className="text-xs text-[#939db2] truncate">
+                        <div className="text-xs text-[var(--ink-muted)] truncate">
                           {entry.members.map((m) => m.name).join(', ')}
                         </div>
                       )}
                       {!isTeamMode && entry.teamName && (
-                        <div className="text-xs text-[#939db2] truncate">
+                        <div className="text-xs text-[var(--ink-muted)] truncate">
                           {entry.teamName}
                         </div>
                       )}
@@ -823,10 +841,10 @@ export default function ScreenPage() {
                   </div>
 
                   <div className="text-right shrink-0">
-                    <div className="font-display text-xl xl:text-2xl text-[#f2efe9]">
+                    <div className="font-display text-xl xl:text-2xl text-[var(--ink-primary)]">
                       {entry.score}
                     </div>
-                    <div className="text-xs text-[#939db2]">
+                    <div className="text-xs text-[var(--ink-muted)]">
                       верно: {entry.correctCount}
                     </div>
                   </div>
@@ -837,7 +855,7 @@ export default function ScreenPage() {
         )}
       </main>
 
-      <footer className="px-6 xl:px-10 py-3 text-xs text-[#626d84] flex items-center justify-between">
+      <footer className="px-6 xl:px-10 py-3 text-xs text-[var(--ink-subtle)] flex items-center justify-between">
         <span>Квиз-студия</span>
         <span>Комната {code}</span>
       </footer>

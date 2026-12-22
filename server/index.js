@@ -355,14 +355,14 @@ app.get('/api/host/rooms', requireHostAuth, (_req, res) => {
 });
 
 app.post('/api/host/rooms', requireHostAuth, (req, res) => {
-  const { quizId, mode, teamScoring, speedBonus } = req.body || {};
+  const { quizId, mode, teamScoring, speedBonus, theme } = req.body || {};
   const quiz = getQuiz(quizId);
   if (!quiz) return res.status(404).json({ error: 'Квиз не найден' });
   if (!quiz.questions.length) {
     return res.status(400).json({ error: 'Добавьте хотя бы один вопрос перед запуском' });
   }
 
-  const room = gameManager.createRoom(quiz, { mode, teamScoring, speedBonus });
+  const room = gameManager.createRoom(quiz, { mode, teamScoring, speedBonus, theme });
   res.json(gameManager.buildHostState(room));
 });
 
@@ -478,6 +478,10 @@ io.on('connection', (socket) => {
   socket.on(
     'host:move-team',
     withHostAuth(({ code, playerId, teamId }) => gameManager.movePlayerTeam(code, playerId, teamId))
+  );
+  socket.on(
+    'host:set-theme',
+    withHostAuth(({ code, theme }) => gameManager.setRoomTheme(code, theme))
   );
   socket.on(
     'host:override',

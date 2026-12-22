@@ -3,6 +3,7 @@ import PlayerPage from './pages/PlayerPage.jsx';
 import HostPage from './pages/HostPage.jsx';
 import EditorPage from './pages/EditorPage.jsx';
 import ScreenPage from './pages/ScreenPage.jsx';
+import { applyTheme, getSavedTheme } from './lib/themes.js';
 
 export function navigate(path) {
   window.history.pushState({}, '', path);
@@ -11,6 +12,10 @@ export function navigate(path) {
 
 export default function App() {
   const [pathname, setPathname] = useState(window.location.pathname);
+
+  useEffect(() => {
+    applyTheme(getSavedTheme(), false);
+  }, []);
 
   useEffect(() => {
     const onPop = () => setPathname(window.location.pathname);

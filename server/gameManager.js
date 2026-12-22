@@ -16,6 +16,11 @@ const MAX_PLAYERS_PER_ROOM = 200;
 const MAX_TEAMS_PER_ROOM = 50;
 const MAX_TEXT_ANSWER_LEN = 200;
 const FINISHED_ROOM_TTL_MS = 6 * 60 * 60 * 1000;
+const VALID_THEMES = new Set(['studio', 'newyear', 'velvet', 'arctic', 'paper']);
+
+function normalizeTheme(theme) {
+  return VALID_THEMES.has(theme) ? theme : 'studio';
+}
 
 function normalizeText(value) {
   return String(value || '')
@@ -60,7 +65,8 @@ export class GameManager {
       settings: {
         mode: settings.mode === 'team' ? 'team' : 'solo',
         teamScoring: settings.teamScoring === 'sum' ? 'sum' : 'average',
-        speedBonus: Boolean(settings.speedBonus)
+        speedBonus: Boolean(settings.speedBonus),
+        theme: normalizeTheme(settings.theme)
       },
       phase: 'LOBBY',
       questionIndex: -1,
@@ -113,6 +119,7 @@ export class GameManager {
       quizTitle: room.quiz.title,
       mode: room.settings.mode,
       teamScoring: room.settings.teamScoring,
+      theme: room.settings.theme,
       phase: room.phase,
       teams: Array.from(room.teams.values()).map((t) => ({
         id: t.id,
@@ -231,6 +238,13 @@ export class GameManager {
     if (!player || !room.teams.has(teamId)) return;
     player.teamId = teamId;
     this.cleanupEmptyTeams(room);
+    this.broadcastState(room);
+  }
+
+  setRoomTheme(code, theme) {
+    const room = this.getRoom(code);
+    if (!room) return;
+    room.settings.theme = normalizeTheme(theme);
     this.broadcastState(room);
   }
 

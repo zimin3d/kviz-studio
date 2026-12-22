@@ -27,6 +27,8 @@ import { getSocket } from '../lib/socket.js';
 import { useCountdown } from '../lib/useCountdown.js';
 import { navigate } from '../App.jsx';
 import LeaderboardView from '../components/LeaderboardView.jsx';
+import { applyTheme, getSavedTheme } from '../lib/themes.js';
+import { ThemeSelect, ThemeGrid } from '../components/ThemePicker.jsx';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
@@ -65,6 +67,8 @@ export default function HostPage() {
   const [launchMode, setLaunchMode] = useState('solo');
   const [launchTeamScoring, setLaunchTeamScoring] = useState('average');
   const [launchSpeedBonus, setLaunchSpeedBonus] = useState(true);
+  const [launchTheme, setLaunchTheme] = useState(getSavedTheme);
+  const [uiTheme, setUiTheme] = useState(getSavedTheme);
 
   // Live room state
   const [roomState, setRoomState] = useState(null);
@@ -81,6 +85,12 @@ export default function HostPage() {
     roomState?.phase,
     roomState?.serverTime
   );
+
+  // Keep host UI synced with active room theme (or local preferred theme)
+  useEffect(() => {
+    const active = roomState?.settings?.theme || uiTheme;
+    applyTheme(active, false);
+  }, [roomState?.settings?.theme, uiTheme]);
 
   function showToast(msg) {
     setToast(msg);
@@ -214,7 +224,8 @@ export default function HostPage() {
         quizId: launchQuiz.id,
         mode: launchMode,
         teamScoring: launchTeamScoring,
-        speedBonus: launchSpeedBonus
+        speedBonus: launchSpeedBonus,
+        theme: launchTheme
       });
       setLaunchQuiz(null);
       attachToRoom(created.code);
@@ -300,13 +311,13 @@ export default function HostPage() {
       <div className="app-shell flex flex-col justify-between px-5 py-6 max-w-md mx-auto">
         <header className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#f2a93b]" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-amber)]" />
             <span className="font-display text-sm">Квиз-студия</span>
           </div>
           <button
             type="button"
             onClick={() => navigate('/')}
-            className="text-xs text-[#939db2] underline underline-offset-4"
+            className="text-xs text-[var(--ink-muted)] underline underline-offset-4"
           >
             Вход для игрока
           </button>
@@ -316,7 +327,7 @@ export default function HostPage() {
           <div className="surface-panel rounded-3xl p-6 space-y-5">
             <div>
               <h1 className="font-display text-xl">Панель ведущего</h1>
-              <p className="text-sm text-[#939db2] mt-1.5">
+              <p className="text-sm text-[var(--ink-muted)] mt-1.5">
                 Введите PIN-код для доступа к редактору и управлению играми.
               </p>
             </div>
@@ -332,7 +343,7 @@ export default function HostPage() {
                 className="input-field w-full rounded-2xl px-4 py-3.5 text-center font-display tracking-[0.2em] placeholder:font-sans placeholder:tracking-normal"
                 autoFocus
               />
-              {pinError && <p className="text-sm text-[#e55353]">{pinError}</p>}
+              {pinError && <p className="text-sm text-[var(--signal-wrong)]">{pinError}</p>}
               <button
                 type="submit"
                 className="btn-tactile btn-primary w-full rounded-2xl py-3.5 text-base"
@@ -343,7 +354,7 @@ export default function HostPage() {
           </div>
         </main>
 
-        <footer className="text-center text-xs text-[#8a95ab]">
+        <footer className="text-center text-xs text-[var(--ink-subtle)]">
           PIN задаётся переменной окружения HOST_PIN
         </footer>
       </div>
@@ -362,7 +373,7 @@ export default function HostPage() {
     return (
       <div className="app-shell flex flex-col">
         {/* Top Console Bar */}
-        <header className="sticky top-0 z-20 bg-[#12151c]/95 backdrop-blur border-b border-[#2c3547]">
+        <header className="sticky top-0 z-20 surface-header backdrop-blur border-b border-[var(--border-hairline)]">
           <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <button
@@ -371,18 +382,18 @@ export default function HostPage() {
                   setRoomState(null);
                   refreshDashboard();
                 }}
-                className="btn-tactile btn-secondary rounded-xl px-3 py-2 text-xs text-[#939db2]"
+                className="btn-tactile btn-secondary rounded-xl px-3 py-2 text-xs text-[var(--ink-muted)]"
               >
                 ← Квизы
               </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="font-display text-sm text-[#f2a93b] bg-[#f2a93b]/15 px-2.5 py-0.5 rounded-lg">
+                  <span className="font-display text-sm text-[var(--accent-amber)] bg-[var(--accent-soft)] px-2.5 py-0.5 rounded-lg">
                     {roomState.code}
                   </span>
                   <span className="font-medium text-sm truncate">{roomState.quizTitle}</span>
                 </div>
-                <div className="text-xs text-[#939db2] mt-0.5">
+                <div className="text-xs text-[var(--ink-muted)] mt-0.5">
                   {settings.mode === 'team' ? 'Командный режим' : 'Индивидуальный режим'}
                   {phase !== 'LOBBY' && phase !== 'FINISHED'
                     ? ` · Вопрос ${questionIndex + 1} из ${totalQuestions}`
@@ -475,6 +486,12 @@ export default function HostPage() {
                 </button>
               )}
 
+              <ThemeSelect
+                value={settings.theme || 'studio'}
+                label="Тема комнаты (применяется у всех игроков и на ТВ)"
+                onChange={(t) => emitHost('host:set-theme', { theme: t })}
+              />
+
               <a
                 href={`/screen?room=${roomState.code}`}
                 target="_blank"
@@ -482,7 +499,7 @@ export default function HostPage() {
                 className="btn-tactile btn-secondary rounded-xl px-3.5 py-2.5 text-sm flex items-center gap-1.5"
                 title="Открыть экран для проектора или ТВ в новой вкладке"
               >
-                <Tv className="w-4 h-4 text-[#f2a93b]" />
+                <Tv className="w-4 h-4 text-[var(--accent-amber)]" />
                 <span className="hidden sm:inline">Экран ТВ</span>
               </a>
 
@@ -490,7 +507,7 @@ export default function HostPage() {
                 type="button"
                 onClick={handleCloseRoom}
                 aria-label="Закрыть комнату"
-                className="btn-tactile btn-secondary rounded-xl px-3 py-2.5 text-sm text-[#e55353]"
+                className="btn-tactile btn-secondary rounded-xl px-3 py-2.5 text-sm text-[var(--signal-wrong)]"
                 title="Закрыть комнату"
               >
                 <Trash2 className="w-4 h-4" />
@@ -511,14 +528,14 @@ export default function HostPage() {
                 )}
                 <div className="space-y-4 text-center sm:text-left min-w-0 flex-1">
                   <div>
-                    <div className="text-xs text-[#939db2]">Код комнаты для входа</div>
-                    <div className="font-display text-4xl sm:text-5xl text-[#f2a93b] tracking-[0.12em] mt-1">
+                    <div className="text-xs text-[var(--ink-muted)]">Код комнаты для входа</div>
+                    <div className="font-display text-4xl sm:text-5xl text-[var(--accent-amber)] tracking-[0.12em] mt-1">
                       {roomState.code}
                     </div>
                   </div>
 
                   <div className="space-y-2">
-                    <div className="text-xs text-[#939db2] break-all bg-[#131720] border border-[#2c3547] rounded-xl px-3 py-2">
+                    <div className="text-xs text-[var(--ink-muted)] break-all bg-[var(--bg-input)] border border-[var(--border-hairline)] rounded-xl px-3 py-2">
                       {inviteUrl}
                     </div>
                     <div className="flex flex-wrap gap-2 justify-center sm:justify-start">
@@ -527,7 +544,7 @@ export default function HostPage() {
                         onClick={copyInviteLink}
                         className="btn-tactile btn-secondary rounded-xl px-3.5 py-2 text-sm flex items-center gap-1.5"
                       >
-                        {copiedLink ? <Check className="w-4 h-4 text-[#34c77b]" /> : <Copy className="w-4 h-4" />}
+                        {copiedLink ? <Check className="w-4 h-4 text-[var(--signal-correct)]" /> : <Copy className="w-4 h-4" />}
                         {copiedLink ? 'Ссылка скопирована' : 'Скопировать ссылку'}
                       </button>
                       <a
@@ -536,7 +553,7 @@ export default function HostPage() {
                         rel="noreferrer"
                         className="btn-tactile btn-secondary rounded-xl px-3.5 py-2 text-sm flex items-center gap-1.5"
                       >
-                        <Tv className="w-4 h-4 text-[#f2a93b]" />
+                        <Tv className="w-4 h-4 text-[var(--accent-amber)]" />
                         Экран ТВ / Проектор
                       </a>
                       <a
@@ -552,13 +569,13 @@ export default function HostPage() {
                   </div>
 
                   {isLocalhostHost && serverInfo?.lanUrls?.length > 0 && (
-                    <div className="pt-1 flex flex-wrap items-center gap-2 justify-center sm:justify-start text-xs text-[#a3aec2]">
+                    <div className="pt-1 flex flex-wrap items-center gap-2 justify-center sm:justify-start text-xs text-[var(--ink-muted)]">
                       <span>Адрес для смартфонов (Wi-Fi):</span>
                       <select
                         aria-label="Выбор сетевого адреса для QR-кода"
                         value={selectedJoinOrigin}
                         onChange={(e) => setSelectedJoinOrigin(e.target.value)}
-                        className="bg-[#131720] border border-[#2c3547] rounded-lg px-2.5 py-1 text-xs text-[#f2efe9]"
+                        className="bg-[var(--bg-input)] border border-[var(--border-hairline)] rounded-lg px-2.5 py-1 text-xs text-[var(--ink-primary)]"
                       >
                         {serverInfo.lanUrls.map((net) => (
                           <option key={net.url} value={net.url}>
@@ -579,8 +596,8 @@ export default function HostPage() {
                 {/* Question Card */}
                 <div className="surface-panel rounded-3xl p-6 space-y-4">
                   <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 text-xs text-[#939db2]">
-                      <span className="px-2.5 py-1 rounded-lg bg-[#232a38] text-[#f2efe9]">
+                    <div className="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
+                      <span className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] text-[var(--ink-primary)]">
                         Вопрос {questionIndex + 1} / {totalQuestions}
                       </span>
                       <span>
@@ -594,7 +611,7 @@ export default function HostPage() {
                     </div>
 
                     {phase === 'QUESTION' && (
-                      <div className="font-display tabular-nums text-xl text-[#f2a93b] flex items-center gap-1.5">
+                      <div className="font-display tabular-nums text-xl text-[var(--accent-amber)] flex items-center gap-1.5">
                         <Clock className="w-5 h-5" />
                         <span>{secondsLeft}с</span>
                       </div>
@@ -604,7 +621,7 @@ export default function HostPage() {
                   <h2 className="text-xl font-semibold leading-snug">{question.text}</h2>
 
                   {question.imageUrl && (
-                    <div className="rounded-2xl overflow-hidden bg-[#12151c] border border-[#2c3547]">
+                    <div className="rounded-2xl overflow-hidden bg-[var(--bg-stage)] border border-[var(--border-hairline)]">
                       <img
                         src={question.imageUrl}
                         alt=""
@@ -627,8 +644,8 @@ export default function HostPage() {
                             key={idx}
                             className={`rounded-2xl p-3.5 border relative overflow-hidden ${
                               isCorrect
-                                ? 'border-[#34c77b]/60 bg-[#142920]/70'
-                                : 'border-[#2c3547] bg-[#131720]'
+                                ? 'border-[var(--signal-correct)]/60 bg-[var(--signal-correct-bg)]'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-input)]'
                             }`}
                           >
                             <div
@@ -640,15 +657,15 @@ export default function HostPage() {
                             />
                             <div className="relative flex items-center justify-between gap-3">
                               <div className="flex items-center gap-3 min-w-0">
-                                <span className="font-display text-xs text-[#939db2] w-5">
+                                <span className="font-display text-xs text-[var(--ink-muted)] w-5">
                                   {LETTERS[idx] || idx + 1}
                                 </span>
                                 <span className="text-sm font-medium">{opt}</span>
                                 {isCorrect && (
-                                  <Check className="w-4 h-4 text-[#34c77b] shrink-0" />
+                                  <Check className="w-4 h-4 text-[var(--signal-correct)] shrink-0" />
                                 )}
                               </div>
-                              <span className="font-display text-xs text-[#939db2] shrink-0">
+                              <span className="font-display text-xs text-[var(--ink-muted)] shrink-0">
                                 {count} ({stats?.answeredCount ? pct : 0}%)
                               </span>
                             </div>
@@ -659,8 +676,8 @@ export default function HostPage() {
                   )}
 
                   {question.type === 'text' && (
-                    <div className="rounded-2xl bg-[#142920]/70 border border-[#34c77b]/40 px-4 py-3 text-sm">
-                      <span className="text-[#34c77b]">Эталонные ответы: </span>
+                    <div className="rounded-2xl bg-[var(--signal-correct-bg)] border border-[var(--signal-correct)]/40 px-4 py-3 text-sm">
+                      <span className="text-[var(--signal-correct)]">Эталонные ответы: </span>
                       <span className="font-medium">{(question.correct || []).join(' / ')}</span>
                     </div>
                   )}
@@ -672,13 +689,13 @@ export default function HostPage() {
                     <h3 className="text-sm font-semibold">
                       Ответы участников ({stats?.answeredCount ?? 0} из {stats?.totalPlayers ?? 0})
                     </h3>
-                    <span className="text-xs text-[#34c77b]">
+                    <span className="text-xs text-[var(--signal-correct)]">
                       Верно: {stats?.correctCount ?? 0}
                     </span>
                   </div>
 
                   {!stats?.responses?.length ? (
-                    <p className="text-sm text-[#939db2] py-3">Пока никто не ответил…</p>
+                    <p className="text-sm text-[var(--ink-muted)] py-3">Пока никто не ответил…</p>
                   ) : (
                     <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                       {stats.responses.map((r) => {
@@ -694,19 +711,19 @@ export default function HostPage() {
                         return (
                           <div
                             key={r.playerId}
-                            className="rounded-xl bg-[#131720] border border-[#2c3547] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                            className="rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] px-3.5 py-2.5 flex items-center justify-between gap-3"
                           >
                             <div className="min-w-0">
                               <div className="text-sm font-medium truncate">
                                 {r.playerName}
                                 {r.teamName && (
-                                  <span className="text-xs text-[#939db2] ml-2">
+                                  <span className="text-xs text-[var(--ink-muted)] ml-2">
                                     ({r.teamName})
                                   </span>
                                 )}
                               </div>
-                              <div className="text-xs text-[#939db2] mt-0.5 break-words">
-                                Ответ: <span className="text-[#f2efe9]">{formattedVal}</span> ·{' '}
+                              <div className="text-xs text-[var(--ink-muted)] mt-0.5 break-words">
+                                Ответ: <span className="text-[var(--ink-primary)]">{formattedVal}</span> ·{' '}
                                 {(r.elapsedMs / 1000).toFixed(1)}с
                               </div>
                             </div>
@@ -714,7 +731,7 @@ export default function HostPage() {
                             <div className="flex items-center gap-2 shrink-0">
                               <span
                                 className={`font-display text-xs ${
-                                  r.isCorrect ? 'text-[#34c77b]' : 'text-[#939db2]'
+                                  r.isCorrect ? 'text-[var(--signal-correct)]' : 'text-[var(--ink-muted)]'
                                 }`}
                               >
                                 +{r.pointsEarned}
@@ -730,8 +747,8 @@ export default function HostPage() {
                                 }
                                 className={`btn-tactile rounded-lg px-2.5 py-1.5 text-xs flex items-center gap-1 border ${
                                   r.isCorrect
-                                    ? 'bg-[#142920] border-[#34c77b]/50 text-[#34c77b]'
-                                    : 'bg-[#2a1719] border-[#e55353]/50 text-[#e55353]'
+                                    ? 'bg-[var(--signal-correct-bg)] border-[var(--signal-correct)]/50 text-[var(--signal-correct)]'
+                                    : 'bg-[var(--signal-wrong-bg)] border-[var(--signal-wrong)]/50 text-[var(--signal-wrong)]'
                                 }`}
                                 title="Нажмите, чтобы вручную засчитать или отклонить ответ"
                               >
@@ -775,18 +792,18 @@ export default function HostPage() {
             <div className="surface-panel rounded-3xl p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold flex items-center gap-2">
-                  <Users className="w-4 h-4 text-[#f2a93b]" />
+                  <Users className="w-4 h-4 text-[var(--accent-amber)]" />
                   Участники ({leaderboard.players.length})
                 </h3>
                 {settings.mode === 'team' && (
-                  <span className="text-xs text-[#939db2]">
+                  <span className="text-xs text-[var(--ink-muted)]">
                     Команд: {leaderboard.teams.length}
                   </span>
                 )}
               </div>
 
               {leaderboard.players.length === 0 ? (
-                <p className="text-sm text-[#939db2] py-4 text-center">
+                <p className="text-sm text-[var(--ink-muted)] py-4 text-center">
                   Ждём подключения игроков по коду {roomState.code}…
                 </p>
               ) : (
@@ -794,13 +811,13 @@ export default function HostPage() {
                   {leaderboard.players.map((p) => (
                     <div
                       key={p.id}
-                      className="rounded-xl bg-[#131720] border border-[#2c3547] px-3 py-2.5 flex items-center justify-between gap-2"
+                      className="rounded-xl bg-[var(--bg-input)] border border-[var(--border-hairline)] px-3 py-2.5 flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span
                             className={`w-2 h-2 rounded-full shrink-0 ${
-                              p.connected ? 'bg-[#34c77b]' : 'bg-[#626d84]'
+                              p.connected ? 'bg-[var(--signal-correct)]' : 'bg-[#626d84]'
                             }`}
                           />
                           <span className="text-sm font-medium truncate">{p.name}</span>
@@ -814,7 +831,7 @@ export default function HostPage() {
                                 teamId: e.target.value
                               })
                             }
-                            className="mt-1.5 bg-[#1a1f29] border border-[#2c3547] rounded-lg px-2 py-1 text-xs text-[#939db2] max-w-full"
+                            className="mt-1.5 bg-[var(--bg-panel)] border border-[var(--border-hairline)] rounded-lg px-2 py-1 text-xs text-[var(--ink-muted)] max-w-full"
                           >
                             {leaderboard.teams.map((t) => (
                               <option key={t.id} value={t.id}>
@@ -826,11 +843,11 @@ export default function HostPage() {
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="font-display text-xs text-[#f2efe9]">{p.score}</span>
+                        <span className="font-display text-xs text-[var(--ink-primary)]">{p.score}</span>
                         <button
                           type="button"
                           onClick={() => emitHost('host:kick', { playerId: p.id })}
-                          className="p-1 text-[#626d84] hover:text-[#e55353]"
+                          className="p-1 text-[var(--ink-subtle)] hover:text-[var(--signal-wrong)]"
                           title="Удалить из комнаты"
                         >
                           <X className="w-4 h-4" />
@@ -845,7 +862,7 @@ export default function HostPage() {
         </main>
 
         {toast && (
-          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 bg-[#232a38] border border-[#3d4961] text-sm px-4 py-2.5 rounded-2xl shadow-xl z-50">
+          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-sm px-4 py-2.5 rounded-2xl shadow-xl z-50">
             {toast}
           </div>
         )}
@@ -856,14 +873,22 @@ export default function HostPage() {
   // ---- HOST DASHBOARD (QUIZ LIBRARY & HISTORY) ----
   return (
     <div className="app-shell flex flex-col">
-      <header className="border-b border-[#2c3547] bg-[#12151c]/90 backdrop-blur sticky top-0 z-20">
+      <header className="border-b border-[var(--border-hairline)] surface-header backdrop-blur sticky top-0 z-20">
         <div className="max-w-5xl mx-auto px-4 py-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#f2a93b]" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-amber)]" />
             <span className="font-display text-sm">Квиз-студия · Ведущий</span>
           </div>
 
           <div className="flex items-center gap-2">
+            <ThemeSelect
+              value={uiTheme}
+              onChange={(t) => {
+                setUiTheme(t);
+                setLaunchTheme(t);
+                applyTheme(t, true);
+              }}
+            />
             <button
               type="button"
               onClick={() => navigate('/')}
@@ -877,7 +902,7 @@ export default function HostPage() {
                 clearHostPin();
                 setAuthed(false);
               }}
-              className="btn-tactile btn-secondary rounded-xl p-2 text-[#939db2]"
+              className="btn-tactile btn-secondary rounded-xl p-2 text-[var(--ink-muted)]"
               title="Выйти"
             >
               <LogOut className="w-4 h-4" />
@@ -889,8 +914,8 @@ export default function HostPage() {
       <main className="max-w-5xl w-full mx-auto px-4 py-6 space-y-6 flex-1">
         {/* Active rooms banner */}
         {activeRooms.length > 0 && (
-          <div className="rounded-3xl bg-[#242016] border border-[#f2a93b]/50 p-4 space-y-2.5">
-            <div className="text-xs font-medium text-[#f2a93b]">Активные комнаты</div>
+          <div className="rounded-3xl bg-[var(--accent-surface)] border border-[var(--accent-amber)]/50 p-4 space-y-2.5">
+            <div className="text-xs font-medium text-[var(--accent-amber)]">Активные комнаты</div>
             <div className="flex flex-wrap gap-2.5">
               {activeRooms.map((r) => (
                 <button
@@ -899,10 +924,10 @@ export default function HostPage() {
                   onClick={() => attachToRoom(r.code)}
                   className="btn-tactile surface-panel rounded-2xl px-4 py-2.5 text-left flex items-center gap-3"
                 >
-                  <span className="font-display text-base text-[#f2a93b]">{r.code}</span>
+                  <span className="font-display text-base text-[var(--accent-amber)]">{r.code}</span>
                   <div>
                     <div className="text-sm font-medium">{r.quizTitle}</div>
-                    <div className="text-xs text-[#939db2]">
+                    <div className="text-xs text-[var(--ink-muted)]">
                       {r.playerCount} уч. · Вернуться в пульт
                     </div>
                   </div>
@@ -919,7 +944,7 @@ export default function HostPage() {
               type="button"
               onClick={() => setTab('quizzes')}
               className={`btn-tactile flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium ${
-                tab === 'quizzes' ? 'bg-[#2a3245] text-[#f2efe9]' : 'text-[#939db2]'
+                tab === 'quizzes' ? 'bg-[var(--bg-elevated)] text-[var(--ink-primary)]' : 'text-[var(--ink-muted)]'
               }`}
             >
               <LayoutGrid className="w-4 h-4" />
@@ -929,7 +954,7 @@ export default function HostPage() {
               type="button"
               onClick={() => setTab('history')}
               className={`btn-tactile flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium ${
-                tab === 'history' ? 'bg-[#2a3245] text-[#f2efe9]' : 'text-[#939db2]'
+                tab === 'history' ? 'bg-[var(--bg-elevated)] text-[var(--ink-primary)]' : 'text-[var(--ink-muted)]'
               }`}
             >
               <History className="w-4 h-4" />
@@ -970,7 +995,7 @@ export default function HostPage() {
             {quizzes.length === 0 ? (
               <div className="md:col-span-2 surface-panel rounded-3xl p-10 text-center space-y-3">
                 <p className="text-base font-medium">Квизов пока нет</p>
-                <p className="text-sm text-[#939db2]">
+                <p className="text-sm text-[var(--ink-muted)]">
                   Создайте свой первый квиз в редакторе или импортируйте JSON-файл.
                 </p>
               </div>
@@ -983,16 +1008,16 @@ export default function HostPage() {
                   <div className="space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
                       <h2 className="font-display text-base leading-snug">{quiz.title}</h2>
-                      <span className="text-xs px-2.5 py-1 rounded-lg bg-[#232a38] text-[#939db2] shrink-0">
+                      <span className="text-xs px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] text-[var(--ink-muted)] shrink-0">
                         {quiz.questionCount} вопр.
                       </span>
                     </div>
                     {quiz.description && (
-                      <p className="text-sm text-[#939db2] line-clamp-2">{quiz.description}</p>
+                      <p className="text-sm text-[var(--ink-muted)] line-clamp-2">{quiz.description}</p>
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#2c3547]">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
                     <button
                       type="button"
                       disabled={quiz.questionCount === 0}
@@ -1023,7 +1048,7 @@ export default function HostPage() {
                       <button
                         type="button"
                         onClick={() => handleDeleteQuiz(quiz)}
-                        className="btn-tactile btn-secondary rounded-xl p-2 text-[#e55353]"
+                        className="btn-tactile btn-secondary rounded-xl p-2 text-[var(--signal-wrong)]"
                         title="Удалить"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -1040,7 +1065,7 @@ export default function HostPage() {
         {tab === 'history' && (
           <div className="space-y-3">
             {history.length === 0 ? (
-              <div className="surface-panel rounded-3xl p-10 text-center text-sm text-[#939db2]">
+              <div className="surface-panel rounded-3xl p-10 text-center text-sm text-[var(--ink-muted)]">
                 Здесь появятся завершённые игры и итоговые таблицы
               </div>
             ) : (
@@ -1056,17 +1081,17 @@ export default function HostPage() {
                   >
                     <div>
                       <div className="font-medium">{item.quizTitle}</div>
-                      <div className="text-xs text-[#939db2] mt-0.5">
+                      <div className="text-xs text-[var(--ink-muted)] mt-0.5">
                         {new Date(item.finishedAt).toLocaleString('ru-RU')} ·{' '}
                         {item.mode === 'team' ? 'Командный' : 'Индивидуальный'} · Участников:{' '}
                         {item.results?.players?.length || 0}
                       </div>
                     </div>
                     {winner && (
-                      <div className="flex items-center gap-2 text-sm bg-[#242016] border border-[#f2a93b]/40 px-3 py-1.5 rounded-xl">
-                        <Trophy className="w-4 h-4 text-[#f2a93b]" />
+                      <div className="flex items-center gap-2 text-sm bg-[var(--accent-surface)] border border-[var(--accent-amber)]/40 px-3 py-1.5 rounded-xl">
+                        <Trophy className="w-4 h-4 text-[var(--accent-amber)]" />
                         <span>{winner.name}</span>
-                        <span className="font-display text-xs text-[#f2a93b]">
+                        <span className="font-display text-xs text-[var(--accent-amber)]">
                           {winner.score}
                         </span>
                       </div>
@@ -1090,16 +1115,16 @@ export default function HostPage() {
           }}
           className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="surface-panel rounded-3xl p-6 max-w-md w-full space-y-5 animate-stage-in">
+          <div className="surface-panel rounded-3xl p-6 max-w-lg w-full max-h-[90dvh] overflow-y-auto space-y-5 animate-stage-in">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="font-display text-lg">Настройки игры</h2>
-                <p className="text-sm text-[#939db2] mt-0.5">{launchQuiz.title}</p>
+                <p className="text-sm text-[var(--ink-muted)] mt-0.5">{launchQuiz.title}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setLaunchQuiz(null)}
-                className="p-1 text-[#939db2]"
+                className="p-1 text-[var(--ink-muted)]"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1107,7 +1132,7 @@ export default function HostPage() {
 
             <div className="space-y-4">
               <div>
-                <label className="block text-xs text-[#939db2] mb-2">Формат участия</label>
+                <label className="block text-xs text-[var(--ink-muted)] mb-2">Формат участия</label>
                 <div className="grid grid-cols-2 gap-2">
                   {[
                     { id: 'solo', label: 'Каждый за себя' },
@@ -1119,8 +1144,8 @@ export default function HostPage() {
                       onClick={() => setLaunchMode(opt.id)}
                       className={`btn-tactile rounded-2xl py-3 px-3 text-sm font-medium border ${
                         launchMode === opt.id
-                          ? 'bg-[#252016] border-[#f2a93b] text-[#f2efe9]'
-                          : 'bg-[#131720] border-[#2c3547] text-[#939db2]'
+                          ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)] text-[var(--ink-primary)]'
+                          : 'bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--ink-muted)]'
                       }`}
                     >
                       {opt.label}
@@ -1131,7 +1156,7 @@ export default function HostPage() {
 
               {launchMode === 'team' && (
                 <div>
-                  <label className="block text-xs text-[#939db2] mb-2">
+                  <label className="block text-xs text-[var(--ink-muted)] mb-2">
                     Подсчёт очков команды
                   </label>
                   <div className="grid grid-cols-2 gap-2">
@@ -1145,32 +1170,46 @@ export default function HostPage() {
                         onClick={() => setLaunchTeamScoring(opt.id)}
                         className={`btn-tactile rounded-2xl py-2.5 px-3 text-sm border ${
                           launchTeamScoring === opt.id
-                            ? 'bg-[#252016] border-[#f2a93b] text-[#f2efe9]'
-                            : 'bg-[#131720] border-[#2c3547] text-[#939db2]'
+                            ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)] text-[var(--ink-primary)]'
+                            : 'bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--ink-muted)]'
                         }`}
                       >
                         {opt.label}
                       </button>
                     ))}
                   </div>
-                  <p className="text-xs text-[#626d84] mt-1.5">
+                  <p className="text-xs text-[var(--ink-subtle)] mt-1.5">
                     Участники сами создают команды или выбирают существующую при входе.
                   </p>
                 </div>
               )}
 
-              <label className="flex items-center justify-between gap-3 rounded-2xl bg-[#131720] border border-[#2c3547] px-4 py-3 cursor-pointer">
+              <label className="flex items-center justify-between gap-3 rounded-2xl bg-[var(--bg-input)] border border-[var(--border-hairline)] px-4 py-3 cursor-pointer">
                 <div>
                   <div className="text-sm font-medium">Бонус за скорость</div>
-                  <div className="text-xs text-[#939db2]">До +50% баллов за быстрый верный ответ</div>
+                  <div className="text-xs text-[var(--ink-muted)]">До +50% баллов за быстрый верный ответ</div>
                 </div>
                 <input
                   type="checkbox"
                   checked={launchSpeedBonus}
                   onChange={(e) => setLaunchSpeedBonus(e.target.checked)}
-                  className="w-5 h-5 accent-[#f2a93b]"
+                  className="w-5 h-5 accent-[var(--accent-amber)]"
                 />
               </label>
+
+              <div>
+                <label className="block text-xs text-[var(--ink-muted)] mb-2">
+                  Тема оформления (для всех участников и ТВ-экрана)
+                </label>
+                <ThemeGrid
+                  value={launchTheme}
+                  onChange={(t) => {
+                    setLaunchTheme(t);
+                    setUiTheme(t);
+                    applyTheme(t, true);
+                  }}
+                />
+              </div>
             </div>
 
             <button
@@ -1185,7 +1224,7 @@ export default function HostPage() {
       )}
 
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 bg-[#232a38] border border-[#3d4961] text-sm px-4 py-2.5 rounded-2xl shadow-xl z-50">
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-sm px-4 py-2.5 rounded-2xl shadow-xl z-50">
           {toast}
         </div>
       )}

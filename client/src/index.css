@@ -1,18 +1,154 @@
 @import "tailwindcss";
 
-:root {
+:root,
+[data-theme="studio"] {
   --bg-stage: #12151c;
   --bg-panel: #1a1f29;
   --bg-elevated: #232a38;
+  --bg-input: #131720;
+  --bg-header: rgba(18, 21, 28, 0.94);
   --border-hairline: #2c3547;
   --border-strong: #3d4961;
   --ink-primary: #f2efe9;
   --ink-muted: #a3aec2;
   --ink-subtle: #8a95ab;
   --accent-amber: #f2a93b;
+  --accent-hover: #f7b854;
   --accent-amber-ink: #17130b;
+  --accent-surface: #252016;
+  --accent-soft: rgba(242, 169, 59, 0.16);
+  --glow-top: rgba(242, 169, 59, 0.09);
+  --glow-bottom: rgba(78, 168, 222, 0.06);
   --signal-correct: #34c77b;
+  --signal-correct-bg: #142920;
+  --signal-correct-ink: #0c1a12;
   --signal-wrong: #e55353;
+  --signal-wrong-bg: #2a1719;
+  --podium-2-bg: #1c212c;
+  --podium-3-bg: #201c1a;
+  --hover-card: #202634;
+  --hover-secondary: #293244;
+  --selection-bg: rgba(242, 169, 59, 0.28);
+}
+
+[data-theme="newyear"] {
+  --bg-stage: #0d1917;
+  --bg-panel: #142623;
+  --bg-elevated: #1c3430;
+  --bg-input: #0f1d1a;
+  --bg-header: rgba(13, 25, 23, 0.94);
+  --border-hairline: #26423d;
+  --border-strong: #385e57;
+  --ink-primary: #f6f2e9;
+  --ink-muted: #a6c0b9;
+  --ink-subtle: #85a49c;
+  --accent-amber: #e8c170;
+  --accent-hover: #f1cf86;
+  --accent-amber-ink: #16140c;
+  --accent-surface: #252316;
+  --accent-soft: rgba(232, 193, 112, 0.16);
+  --glow-top: rgba(232, 193, 112, 0.12);
+  --glow-bottom: rgba(201, 79, 79, 0.08);
+  --signal-correct: #43d38b;
+  --signal-correct-bg: #122e22;
+  --signal-correct-ink: #091a12;
+  --signal-wrong: #ea6565;
+  --signal-wrong-bg: #2d181a;
+  --podium-2-bg: #182c2a;
+  --podium-3-bg: #22231c;
+  --hover-card: #1a302c;
+  --hover-secondary: #223d38;
+  --selection-bg: rgba(232, 193, 112, 0.28);
+}
+
+[data-theme="velvet"] {
+  --bg-stage: #171018;
+  --bg-panel: #221824;
+  --bg-elevated: #2e2031;
+  --bg-input: #19121b;
+  --bg-header: rgba(23, 16, 24, 0.94);
+  --border-hairline: #3d2c42;
+  --border-strong: #563e5d;
+  --ink-primary: #f6eff2;
+  --ink-muted: #bfa9c4;
+  --ink-subtle: #a089a6;
+  --accent-amber: #eb8a68;
+  --accent-hover: #f39d7f;
+  --accent-amber-ink: #1c100c;
+  --accent-surface: #2d1c1b;
+  --accent-soft: rgba(235, 138, 104, 0.16);
+  --glow-top: rgba(235, 138, 104, 0.11);
+  --glow-bottom: rgba(164, 96, 178, 0.09);
+  --signal-correct: #45cc88;
+  --signal-correct-bg: #162b22;
+  --signal-correct-ink: #0a1a12;
+  --signal-wrong: #ee6472;
+  --signal-wrong-bg: #32161d;
+  --podium-2-bg: #251c29;
+  --podium-3-bg: #291c1e;
+  --hover-card: #2a1e2d;
+  --hover-secondary: #37273b;
+  --selection-bg: rgba(235, 138, 104, 0.28);
+}
+
+[data-theme="arctic"] {
+  --bg-stage: #0d1521;
+  --bg-panel: #142031;
+  --bg-elevated: #1c2c42;
+  --bg-input: #0f1826;
+  --bg-header: rgba(13, 21, 33, 0.94);
+  --border-hairline: #263954;
+  --border-strong: #375175;
+  --ink-primary: #eef4fb;
+  --ink-muted: #9eb4cf;
+  --ink-subtle: #829bb9;
+  --accent-amber: #52cbe0;
+  --accent-hover: #72d7e8;
+  --accent-amber-ink: #07161a;
+  --accent-surface: #122936;
+  --accent-soft: rgba(82, 203, 224, 0.16);
+  --glow-top: rgba(82, 203, 224, 0.11);
+  --glow-bottom: rgba(86, 128, 224, 0.09);
+  --signal-correct: #37cc84;
+  --signal-correct-bg: #112a22;
+  --signal-correct-ink: #081912;
+  --signal-wrong: #eb5f66;
+  --signal-wrong-bg: #2c161c;
+  --podium-2-bg: #17263a;
+  --podium-3-bg: #1a2433;
+  --hover-card: #19283d;
+  --hover-secondary: #22354f;
+  --selection-bg: rgba(82, 203, 224, 0.28);
+}
+
+[data-theme="paper"] {
+  --bg-stage: #f4f0e6;
+  --bg-panel: #ffffff;
+  --bg-elevated: #ebe5d8;
+  --bg-input: #faf8f3;
+  --bg-header: rgba(244, 240, 230, 0.94);
+  --border-hairline: #dad2c3;
+  --border-strong: #bfb5a2;
+  --ink-primary: #191d26;
+  --ink-muted: #525c70;
+  --ink-subtle: #667085;
+  --accent-amber: #2454d3;
+  --accent-hover: #1d46b5;
+  --accent-amber-ink: #ffffff;
+  --accent-surface: #eaf0ff;
+  --accent-soft: rgba(36, 84, 211, 0.12);
+  --glow-top: rgba(36, 84, 211, 0.06);
+  --glow-bottom: rgba(217, 138, 28, 0.06);
+  --signal-correct: #178a50;
+  --signal-correct-bg: #e4f6ec;
+  --signal-correct-ink: #ffffff;
+  --signal-wrong: #cf3434;
+  --signal-wrong-bg: #fdeaea;
+  --podium-2-bg: #f1f3f8;
+  --podium-3-bg: #f7efe8;
+  --hover-card: #f7f4ec;
+  --hover-secondary: #e2dac9;
+  --selection-bg: rgba(36, 84, 211, 0.2);
 }
 
 @layer base {
@@ -30,10 +166,11 @@
     min-height: 100dvh;
     background-color: var(--bg-stage);
     background-image:
-      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(242, 169, 59, 0.08), transparent 65%),
-      radial-gradient(ellipse 60% 40% at 95% 100%, rgba(78, 168, 222, 0.06), transparent 60%);
+      radial-gradient(ellipse 80% 50% at 50% -10%, var(--glow-top), transparent 65%),
+      radial-gradient(ellipse 60% 40% at 95% 100%, var(--glow-bottom), transparent 60%);
     color: var(--ink-primary);
     overscroll-behavior: none;
+    transition: background-color 220ms ease, color 220ms ease;
   }
 
   input,
@@ -45,7 +182,7 @@
   }
 
   ::selection {
-    background-color: rgba(242, 169, 59, 0.28);
+    background-color: var(--selection-bg);
     color: var(--ink-primary);
   }
 
@@ -60,16 +197,16 @@
   }
 
   ::-webkit-scrollbar-track {
-    background: #12151c;
+    background: var(--bg-stage);
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #2c3547;
+    background: var(--border-hairline);
     border-radius: 999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #3d4961;
+    background: var(--border-strong);
   }
 
   button,
@@ -102,6 +239,16 @@
   border: 1px solid var(--border-hairline);
 }
 
+.surface-input {
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-hairline);
+}
+
+.surface-header {
+  background-color: var(--bg-header);
+  border-color: var(--border-hairline);
+}
+
 .btn-tactile {
   transition: transform 100ms ease-out, background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
 }
@@ -118,15 +265,15 @@
 
 @media (hover: hover) and (pointer: fine) {
   .btn-primary:hover:not(:disabled) {
-    background-color: #f7b854;
+    background-color: var(--accent-hover);
   }
   .btn-secondary:hover:not(:disabled) {
-    background-color: #293244;
+    background-color: var(--hover-secondary);
     border-color: var(--border-strong);
   }
   .option-card:hover:not(:disabled) {
     border-color: var(--border-strong);
-    background-color: #202634;
+    background-color: var(--hover-card);
   }
 }
 
@@ -137,7 +284,7 @@
 }
 
 .input-field {
-  background-color: #131720;
+  background-color: var(--bg-input);
   border: 1px solid var(--border-hairline);
   color: var(--ink-primary);
   transition: border-color 140ms ease;
