@@ -65,7 +65,7 @@ if (-not (Test-Path $SourceRoot)) {
 }
 
 # Update application directories while keeping data/ and config.env intact
-foreach ($DirName in @('server', 'client', 'node_modules')) {
+foreach ($DirName in @('server', 'client', 'node_modules', 'quizzes')) {
   $SrcDir = Join-Path $SourceRoot $DirName
   $DstDir = Join-Path $AppDir $DirName
   if (Test-Path $SrcDir) {

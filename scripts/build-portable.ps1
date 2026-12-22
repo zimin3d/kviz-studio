@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Version = 'v1.0.0'
+  [string]$Version = 'v1.1.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,6 +60,9 @@ Copy-Item -Path $CachedNodeExe -Destination (Join-Path $StageRoot 'runtime\node.
 Copy-Item -Path (Join-Path $RootDir 'server') -Destination (Join-Path $StageRoot 'server') -Recurse -Force
 Copy-Item -Path (Join-Path $RootDir 'client\dist') -Destination (Join-Path $StageRoot 'client\dist') -Recurse -Force
 Copy-Item -Path (Join-Path $RootDir 'node_modules') -Destination (Join-Path $StageRoot 'node_modules') -Recurse -Force
+if (Test-Path (Join-Path $RootDir 'quizzes')) {
+  Copy-Item -Path (Join-Path $RootDir 'quizzes') -Destination (Join-Path $StageRoot 'quizzes') -Recurse -Force
+}
 Copy-Item -Path (Join-Path $RootDir 'package.json') -Destination (Join-Path $StageRoot 'package.json') -Force
 
 # Launcher & updater scripts
