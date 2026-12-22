@@ -250,138 +250,24 @@ function markSeedRun(key) {
   );
 }
 
-export const NEW_YEAR_QUIZ = {
-  title: 'Новогодний квиз',
-  description:
-    'Праздничная игра на 10 вопросов для друзей и коллег: традиции мира, кино, музыка, застолье и зимние факты.',
-  questions: [
-    {
-      type: 'single',
-      text: 'Жители какого островного государства встречают Новый год самыми первыми на планете (в часовом поясе UTC+14)?',
-      options: ['Япония', 'Кирибати (острова Лайн)', 'Фиджи', 'Новая Зеландия'],
-      correct: [1],
-      explanation:
-        'На Острове Рождества (Киритимати), входящем в состав Кирибати, действует самый ранний часовой пояс Земли — UTC+14.',
-      timeLimit: 25,
-      points: 100
-    },
-    {
-      type: 'single',
-      text: 'С какого года в России Новый год начали отмечать 1 января по указу Петра I (вместо 1 сентября)?',
-      options: ['1699', '1700', '1703', '1712'],
-      correct: [1],
-      explanation:
-        'Указ Петра I вышел в декабре 1699 года и предписывал вести летоисчисление от Рождества Христова и праздновать Новый год с 1 января 1700 года.',
-      timeLimit: 25,
-      points: 100
-    },
-    {
-      type: 'multiple',
-      text: 'Какие из этих новогодних традиций действительно существуют в указанных странах?',
-      options: [
-        'В Испании под бой часов съедают 12 виноградин',
-        'В Шотландии первый гость после полуночи приносит кусочек угля на удачу',
-        'В Японии в новогоднюю ночь колокола буддийских храмов звонят 108 раз',
-        'В Исландии в полночь принято выбрасывать из окна старый холодильник'
-      ],
-      correct: [0, 1, 2],
-      explanation:
-        '12 виноградин в Испании, шотландский обычай First-Footing с углём и 108 ударов колокола (Дзёя-но канэ) в Японии — настоящие традиции, а про холодильники в Исландии — выдумка.',
-      timeLimit: 35,
-      points: 150
-    },
-    {
-      type: 'text',
-      text: 'Как в 1975 году назывался город, куда по ошибке улетел Женя Лукашин в фильме «Ирония судьбы, или С лёгким паром!»?',
-      options: [],
-      correct: ['Ленинград', 'г. Ленинград', 'город Ленинград', 'В Ленинград'],
-      explanation:
-        'Женя Лукашин улетел из Москвы в Ленинград на 3-ю улицу Строителей, дом 25, квартира 12.',
-      timeLimit: 30,
-      points: 150
-    },
-    {
-      type: 'single',
-      text: 'Что входило в оригинальный ресторанный рецепт салата Люсьена Оливье в XIX веке вместо привычной варёной колбасы?',
-      options: [
-        'Рябчики и раковые шейки',
-        'Копчёная утка и чернослив',
-        'Запечённая форель и икра',
-        'Буженина с белыми грибами'
-      ],
-      correct: [0],
-      explanation:
-        'В классическом рецепте конца XIX века основой служили филе жареных рябчиков, раковые шейки, телячий язык, каперсы и соус провансаль.',
-      timeLimit: 25,
-      points: 100
-    },
-    {
-      type: 'single',
-      text: 'К какому празднику изначально в 1857 году была написана знаменитая песня «Jingle Bells»?',
-      options: [
-        'Рождество',
-        'День благодарения',
-        'Хэллоуин',
-        'День святого Валентина'
-      ],
-      correct: [1],
-      explanation:
-        'Джеймс Лорд Пьерпонт написал «One Horse Open Sleigh» ко Дню благодарения как весёлую песню о катании на санях — в её тексте ни разу не упоминаются ни Рождество, ни Новый год.',
-      timeLimit: 25,
-      points: 100
-    },
-    {
-      type: 'multiple',
-      text: 'Кто из этих персонажей действительно является зимним или новогодним волшебником в фольклоре разных народов?',
-      options: [
-        'Йоулупукки (Финляндия)',
-        'Пер-Ноэль (Франция)',
-        'Чысхаан (Якутия)',
-        'Крампус — добрый даритель сладостей в Греции'
-      ],
-      correct: [0, 1, 2],
-      explanation:
-        'Йоулупукки, Пер-Ноэль и якутский властелин холода Чысхаан — настоящие зимние персонажи. А Крампус — грозный альпийский антипод Святого Николая (в Греции же подарки на Новый год приносит Святой Василий).',
-      timeLimit: 35,
-      points: 150
-    },
-    {
-      type: 'text',
-      text: 'За какими цветами мачеха отправила падчерицу в зимний лес под Новый год в сказке Самуила Маршака «Двенадцать месяцев»?',
-      options: [],
-      correct: ['Подснежники', 'Подснежник', 'За подснежниками'],
-      explanation:
-        'Юная королева пообещала целую корзину золота тому, кто принесёт во дворец корзину свежих подснежников к Новому году.',
-      timeLimit: 30,
-      points: 150
-    },
-    {
-      type: 'single',
-      text: 'Какое примерно давление держится внутри закрытой бутылки классического шампанского (для сравнения: в шине легкового авто около 2,2 атм)?',
-      options: [
-        'Около 1,5 атмосфер',
-        'Около 5–6 атмосфер',
-        'Около 15 атмосфер',
-        'Около 25 атмосфер'
-      ],
-      correct: [1],
-      explanation:
-        'Давление в бутылке игристого достигает 5–6 атмосфер — в 2,5 раза выше, чем в автомобильной шине, поэтому пробка может вылетать со скоростью до 40–50 км/ч.',
-      timeLimit: 25,
-      points: 100
-    },
-    {
-      type: 'single',
-      text: 'Сколько раз экипаж Международной космической станции (МКС) за одни земные сутки пролетает над часовыми поясами, где наступает полночь 1 января?',
-      options: ['1 раз (только по Гринвичу)', '4 раза', '15–16 раз', '24 раза'],
-      correct: [2],
-      explanation:
-        'МКС делает виток вокруг Земли примерно за 90 минут, поэтому за сутки станция пересекает линию новогодней полуночи 15–16 раз.',
-      timeLimit: 25,
-      points: 150
+const BUNDLED_QUIZZES_DIR = path.join(ROOT_DIR, 'quizzes');
+
+function seedBundledQuiz(seedKey, filename) {
+  if (hasSeedRun(seedKey)) return;
+  const fullPath = path.join(BUNDLED_QUIZZES_DIR, filename);
+  if (!fs.existsSync(fullPath)) return;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+    if (!parsed?.title || !Array.isArray(parsed.questions)) return;
+    const existing = db.prepare('SELECT id FROM quizzes WHERE title = ?').get(parsed.title);
+    if (!existing) {
+      saveQuiz(parsed);
     }
-  ]
-};
+    markSeedRun(seedKey);
+  } catch (err) {
+    console.error(`Failed to seed ${filename}:`, err.message);
+  }
+}
 
 function seedInitialQuizzes() {
   const count = db.prepare('SELECT COUNT(*) AS c FROM quizzes').get().c;
@@ -399,7 +285,7 @@ function seedInitialQuizzes() {
           correct: [1],
           explanation:
             'Уран — единственная планета с таким экстремальным наклоном оси, из-за чего его полюса по 42 года освещены Солнцем.',
-          timeLimit: 25,
+          timeLimit: 45,
           points: 100
         },
         {
@@ -409,7 +295,7 @@ function seedInitialQuizzes() {
           correct: [0, 2],
           explanation:
             'C++ появился в 1983 году, Python — в 1991-м. JavaScript вышел в 1995-м, а Go — только в 2009-м.',
-          timeLimit: 30,
+          timeLimit: 60,
           points: 150
         },
         {
@@ -419,7 +305,7 @@ function seedInitialQuizzes() {
           correct: ['Канберра', 'Canberra'],
           explanation:
             'Канберру выбрали компромиссной столицей в 1908 году, чтобы положить конец спору между Сиднеем и Мельбурном.',
-          timeLimit: 30,
+          timeLimit: 60,
           points: 150
         },
         {
@@ -428,7 +314,7 @@ function seedInitialQuizzes() {
           options: ['48', '56', '64', '72'],
           correct: [2],
           explanation: 'Доска 8 × 8 состоит из 64 клеток.',
-          timeLimit: 15,
+          timeLimit: 45,
           points: 100
         }
       ]
@@ -438,14 +324,20 @@ function seedInitialQuizzes() {
     markSeedRun('demo_warmup_v1');
   }
 
-  if (!hasSeedRun('new_year_quiz_10_v1')) {
-    const existingNy = db
-      .prepare('SELECT id FROM quizzes WHERE title = ?')
-      .get(NEW_YEAR_QUIZ.title);
-    if (!existingNy) {
-      saveQuiz(NEW_YEAR_QUIZ);
-    }
-    markSeedRun('new_year_quiz_10_v1');
+  seedBundledQuiz('new_year_quiz_10_v1', 'new-year-quiz.json');
+  seedBundledQuiz('cinema_quiz_10_v1', 'cinema-quiz.json');
+  seedBundledQuiz('world_quiz_10_v1', 'world-quiz.json');
+  seedBundledQuiz('tech_games_quiz_10_v1', 'tech-games-quiz.json');
+
+  // One-time bump of short default timers on previously seeded quizzes
+  if (!hasSeedRun('bump_timers_v1')) {
+    db.prepare(
+      `UPDATE questions
+       SET time_limit = CASE WHEN type = 'single' THEN 45 ELSE 60 END
+       WHERE time_limit <= 35
+         AND quiz_id IN (SELECT id FROM quizzes WHERE title IN ('Новогодний квиз', 'Вечерняя разминка'))`
+    ).run();
+    markSeedRun('bump_timers_v1');
   }
 }
 

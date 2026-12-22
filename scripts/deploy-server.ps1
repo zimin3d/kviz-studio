@@ -21,7 +21,7 @@ if ($LASTEXITCODE -ne 0) { throw "Ошибка сборки фронтенда" 
 
 $TempTar = Join-Path $env:TEMP 'kviz-studio-deploy.tar.gz'
 if (Test-Path $TempTar) { Remove-Item $TempTar -Force }
-tar.exe -czf $TempTar package.json server client/dist README.md
+tar.exe -czf $TempTar package.json server client/dist quizzes README.md
 
 Write-Host "[2/3] Загрузка обновления на $SshTarget..." -ForegroundColor Cyan
 scp -o BatchMode=yes $TempTar "${SshTarget}:/tmp/kviz-studio-deploy.tar.gz"

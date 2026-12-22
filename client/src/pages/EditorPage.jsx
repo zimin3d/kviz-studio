@@ -26,7 +26,7 @@ function createEmptyQuestion(type = 'single') {
     options: type === 'text' ? [] : ['', '', '', ''],
     correct: type === 'text' ? [''] : [0],
     explanation: '',
-    timeLimit: 30,
+    timeLimit: 45,
     points: 100
   };
 }
@@ -644,7 +644,7 @@ export default function EditorPage({ quizId }) {
                     className="input-field w-24 rounded-xl px-3 py-2 text-center font-display text-sm"
                   />
                   <div className="flex gap-1.5 flex-wrap">
-                    {[15, 30, 45, 60].map((sec) => (
+                    {[30, 45, 60, 90].map((sec) => (
                       <button
                         key={sec}
                         type="button"
