@@ -28,13 +28,19 @@ import {
   ChevronDown,
   ChevronUp,
   FileJson,
-  QrCode
+  QrCode,
+  Music,
+  Zap,
+  StickyNote,
+  Image as ImageIcon,
+  Clock
 } from 'lucide-react';
 import { api, getHostPin, setHostPin, clearHostPin } from '../lib/api.js';
 import { getSocket } from '../lib/socket.js';
 import { navigate } from '../App.jsx';
 import LeaderboardView from '../components/LeaderboardView.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import ResultCardModal from '../components/ResultCardModal.jsx';
 import { ThemeSelect, ThemeGrid } from '../components/ThemePicker.jsx';
 import { CountdownBadge, CountdownProgressBar } from '../components/CountdownWidgets.jsx';
 import { applyTheme, getSavedTheme } from '../lib/themes.js';
@@ -125,6 +131,8 @@ export default function HostPage() {
   const [launchMode, setLaunchMode] = useState('solo');
   const [launchTeamScoring, setLaunchTeamScoring] = useState('average');
   const [launchSpeedBonus, setLaunchSpeedBonus] = useState(true);
+  const [launchStreakBonus, setLaunchStreakBonus] = useState(true);
+  const [launchMusic, setLaunchMusic] = useState(false);
   const [launchTheme, setLaunchTheme] = useState(getSavedTheme);
   const [uiTheme, setUiTheme] = useState(getSavedTheme);
 
@@ -136,6 +144,7 @@ export default function HostPage() {
   const [copiedLink, setCopiedLink] = useState(false);
   const [hideAnswerSpoiler, setHideAnswerSpoiler] = useState(true);
   const [roomMenuOpen, setRoomMenuOpen] = useState(false);
+  const [resultCardOpen, setResultCardOpen] = useState(false);
   const [pendingKickId, setPendingKickId] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [hostSoundOn, setHostSoundOn] = useState(() => getSoundEnabled('host'));
@@ -335,6 +344,8 @@ export default function HostPage() {
         mode: launchMode,
         teamScoring: launchTeamScoring,
         speedBonus: launchSpeedBonus,
+        streakBonus: launchStreakBonus,
+        music: launchMusic,
         theme: launchTheme
       });
       setLaunchQuiz(null);
@@ -658,6 +669,15 @@ export default function HostPage() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => emitHost('host:extend-timer', { seconds: 15 })}
+                    title="Добавить 15 секунд к текущему таймеру"
+                    className="btn-tactile btn-secondary rounded-xl px-3 py-2.5 text-sm flex items-center gap-1 min-h-[40px] tabular-nums"
+                  >
+                    <Clock className="w-4 h-4 text-[var(--accent-amber)]" />
+                    +15с
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => emitHost('host:end-question')}
                     title="Клавиша: Стрелка вправо (→)"
                     className="btn-tactile btn-primary rounded-xl px-4 py-2.5 text-sm flex items-center gap-1.5 min-h-[40px]"
@@ -703,19 +723,29 @@ export default function HostPage() {
               )}
 
               {phase === 'FINISHED' && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    exportLeaderboardCsv(
-                      roomState.leaderboard.players,
-                      `kviz-${roomState.code}-results.csv`
-                    )
-                  }
-                  className="btn-tactile btn-primary rounded-xl px-4 py-2.5 text-sm flex items-center gap-1.5 min-h-[40px]"
-                >
-                  <Download className="w-4 h-4" />
-                  Скачать CSV
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setResultCardOpen(true)}
+                    className="btn-tactile btn-secondary rounded-xl px-3.5 py-2.5 text-sm flex items-center gap-1.5 min-h-[40px]"
+                  >
+                    <ImageIcon className="w-4 h-4 text-[var(--accent-amber)]" />
+                    Карточка PNG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportLeaderboardCsv(
+                        roomState.leaderboard.players,
+                        `kviz-${roomState.code}-results.csv`
+                      )
+                    }
+                    className="btn-tactile btn-primary rounded-xl px-4 py-2.5 text-sm flex items-center gap-1.5 min-h-[40px]"
+                  >
+                    <Download className="w-4 h-4" />
+                    Скачать CSV
+                  </button>
+                </>
               )}
 
               <a
@@ -786,6 +816,28 @@ export default function HostPage() {
                       </span>
                       <span className="text-[var(--ink-muted)]">
                         {hostSoundOn ? 'Вкл' : 'Выкл'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        emitHost('host:set-music', { enabled: !roomState.settings?.music })
+                      }
+                      className="btn-tactile surface-input w-full rounded-xl px-3 py-2.5 text-xs flex items-center justify-between gap-2"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Music
+                          className={`w-4 h-4 ${
+                            roomState.settings?.music
+                              ? 'text-[var(--accent-amber)]'
+                              : 'text-[var(--ink-muted)]'
+                          }`}
+                        />
+                        Фоновая музыка на ТВ
+                      </span>
+                      <span className="text-[var(--ink-muted)]">
+                        {roomState.settings?.music ? 'Вкл' : 'Выкл'}
                       </span>
                     </button>
 
@@ -925,7 +977,7 @@ export default function HostPage() {
                 {/* Question Card */}
                 <div className="surface-panel rounded-3xl p-6 space-y-4">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <div className="flex items-center gap-2 text-xs text-[var(--ink-muted)]">
+                    <div className="flex items-center gap-2 text-xs text-[var(--ink-muted)] flex-wrap">
                       <span className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] text-[var(--ink-primary)]">
                         Вопрос {questionIndex + 1} / {totalQuestions}
                       </span>
@@ -934,9 +986,23 @@ export default function HostPage() {
                           ? 'Один вариант'
                           : question.type === 'multiple'
                             ? 'Несколько вариантов'
-                            : 'Текстовый ответ'}
+                            : question.type === 'boolean'
+                              ? 'Правда / Ложь'
+                              : question.type === 'order'
+                                ? 'Сортировка по порядку'
+                                : 'Текстовый ответ'}
                       </span>
                       <span className="tabular-nums">· {question.points} б.</span>
+                      {Number(question.multiplier) === 2 && (
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-amber)] font-semibold">
+                          ×2 очки
+                        </span>
+                      )}
+                      {question.isWager && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 font-semibold">
+                          🎲 Ва-банк
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -973,6 +1039,33 @@ export default function HostPage() {
                   </div>
 
                   <h2 className="text-xl font-semibold leading-snug">{question.text}</h2>
+
+                  {question.hostNotes && (
+                    <div className="rounded-2xl bg-[var(--accent-surface)] border border-[var(--accent-amber)]/40 px-4 py-3 text-sm flex items-start gap-2.5">
+                      <StickyNote className="w-4 h-4 text-[var(--accent-amber)] shrink-0 mt-0.5" />
+                      <div>
+                        <div className="text-[11px] uppercase tracking-wider text-[var(--accent-amber)] font-semibold mb-0.5">
+                          Заметка ведущего (скрыто от игроков)
+                        </div>
+                        <div className="text-[var(--ink-primary)] leading-snug">
+                          {question.hostNotes}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {phase === 'REVIEW' && stats?.fastestCorrect && (
+                    <div className="rounded-2xl bg-emerald-500/10 border border-emerald-400/35 px-4 py-2.5 text-xs flex items-center gap-2 text-emerald-300">
+                      <Zap className="w-4 h-4 shrink-0" />
+                      <span>
+                        Самый быстрый верный ответ: <strong>{stats.fastestCorrect.playerName}</strong>
+                        {stats.fastestCorrect.teamName ? ` (${stats.fastestCorrect.teamName})` : ''} —{' '}
+                        <span className="tabular-nums">
+                          {(stats.fastestCorrect.elapsedMs / 1000).toFixed(1)} с
+                        </span>
+                      </span>
+                    </div>
+                  )}
 
                   {question.imageUrl && (
                     <div className="rounded-2xl overflow-hidden bg-[var(--bg-stage)] border border-[var(--border-hairline)]">
@@ -1311,9 +1404,91 @@ export default function HostPage() {
           </aside>
         </main>
 
-        <footer className="max-w-6xl w-full mx-auto px-4 py-3 text-[11px] text-[var(--ink-subtle)]/70 flex items-center justify-end tabular-nums">
+        <footer className="max-w-6xl w-full mx-auto px-4 py-3 pb-24 sm:pb-3 text-[11px] text-[var(--ink-subtle)]/70 flex items-center justify-end tabular-nums">
           <span>Квиз-студия {APP_VERSION}</span>
         </footer>
+
+        {/* Compact Mobile Remote Control Bar (so host can walk around with phone) */}
+        <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 surface-header backdrop-blur border-t border-[var(--border-hairline)] px-3 py-2.5 flex items-center gap-2">
+          {phase === 'LOBBY' && (
+            <button
+              type="button"
+              onClick={() => emitHost('host:start')}
+              className="btn-tactile btn-primary flex-1 rounded-xl py-3 text-sm flex items-center justify-center gap-2"
+            >
+              <Play className="w-4 h-4 fill-current" /> Начать квиз
+            </button>
+          )}
+          {phase === 'QUESTION' && (
+            <>
+              <button
+                type="button"
+                onClick={() => emitHost('host:toggle-pause')}
+                className="btn-tactile btn-secondary rounded-xl px-3.5 py-3 text-xs flex items-center gap-1"
+              >
+                {roomState.isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => emitHost('host:extend-timer', { seconds: 15 })}
+                className="btn-tactile btn-secondary rounded-xl px-3 py-3 text-xs tabular-nums"
+              >
+                +15с
+              </button>
+              <button
+                type="button"
+                onClick={() => emitHost('host:end-question')}
+                className="btn-tactile btn-primary flex-1 rounded-xl py-3 text-sm flex items-center justify-center gap-1.5"
+              >
+                <CheckCircle2 className="w-4 h-4" /> Показать ответ
+              </button>
+            </>
+          )}
+          {phase === 'REVIEW' && (
+            <>
+              <button
+                type="button"
+                onClick={() => emitHost('host:leaderboard')}
+                className="btn-tactile btn-secondary rounded-xl px-3.5 py-3 text-xs flex items-center gap-1"
+              >
+                <Trophy className="w-4 h-4" /> Рейтинг
+              </button>
+              <button
+                type="button"
+                onClick={() => emitHost(isLastQuestion ? 'host:finish' : 'host:next')}
+                className="btn-tactile btn-primary flex-1 rounded-xl py-3 text-sm flex items-center justify-center gap-1.5"
+              >
+                <SkipForward className="w-4 h-4" /> {isLastQuestion ? 'Итоги' : 'Далее'}
+              </button>
+            </>
+          )}
+          {phase === 'LEADERBOARD' && (
+            <button
+              type="button"
+              onClick={() => emitHost(isLastQuestion ? 'host:finish' : 'host:next')}
+              className="btn-tactile btn-primary flex-1 rounded-xl py-3 text-sm flex items-center justify-center gap-1.5"
+            >
+              <SkipForward className="w-4 h-4" /> {isLastQuestion ? 'Итоги на экраны' : 'Следующий вопрос'}
+            </button>
+          )}
+          {phase === 'FINISHED' && (
+            <button
+              type="button"
+              onClick={() => setResultCardOpen(true)}
+              className="btn-tactile btn-primary flex-1 rounded-xl py-3 text-sm flex items-center justify-center gap-1.5"
+            >
+              <ImageIcon className="w-4 h-4" /> Карточка итогов PNG
+            </button>
+          )}
+        </div>
+
+        <ResultCardModal
+          open={resultCardOpen}
+          onClose={() => setResultCardOpen(false)}
+          quizTitle={roomState.quizTitle}
+          leaderboard={roomState.leaderboard}
+          mode={roomState.settings?.mode}
+        />
 
         <ConfirmDialog
           open={Boolean(confirmDialog)}
@@ -1739,6 +1914,36 @@ export default function HostPage() {
                   type="checkbox"
                   checked={launchSpeedBonus}
                   onChange={(e) => setLaunchSpeedBonus(e.target.checked)}
+                  className="w-5 h-5 accent-[var(--accent-amber)]"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 rounded-2xl bg-[var(--bg-input)] border border-[var(--border-hairline)] px-4 py-3 cursor-pointer">
+                <div>
+                  <div className="text-sm font-medium">Бонус за серию (стрик 🔥)</div>
+                  <div className="text-xs text-[var(--ink-muted)]">
+                    +10% за каждый верный ответ подряд (до +50%)
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={launchStreakBonus}
+                  onChange={(e) => setLaunchStreakBonus(e.target.checked)}
+                  className="w-5 h-5 accent-[var(--accent-amber)]"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 rounded-2xl bg-[var(--bg-input)] border border-[var(--border-hairline)] px-4 py-3 cursor-pointer">
+                <div>
+                  <div className="text-sm font-medium">Фоновая музыка на экране ТВ</div>
+                  <div className="text-xs text-[var(--ink-muted)]">
+                    Мягкая подложка в лобби и во время размышления
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={launchMusic}
+                  onChange={(e) => setLaunchMusic(e.target.checked)}
                   className="w-5 h-5 accent-[var(--accent-amber)]"
                 />
               </label>

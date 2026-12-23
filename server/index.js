@@ -239,6 +239,18 @@ function resolveSafeJoinBaseUrl(req, requestedOrigin) {
 }
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const ALLOWED_MEDIA_MIMES = {
+  'audio/mpeg': { ext: '.mp3', type: 'audio' },
+  'audio/mp3': { ext: '.mp3', type: 'audio' },
+  'audio/wav': { ext: '.wav', type: 'audio' },
+  'audio/x-wav': { ext: '.wav', type: 'audio' },
+  'audio/ogg': { ext: '.ogg', type: 'audio' },
+  'audio/mp4': { ext: '.m4a', type: 'audio' },
+  'audio/x-m4a': { ext: '.m4a', type: 'audio' },
+  'audio/webm': { ext: '.webm', type: 'audio' },
+  'video/mp4': { ext: '.mp4', type: 'video' },
+  'video/webm': { ext: '.webm', type: 'video' }
+};
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
@@ -249,7 +261,7 @@ const storage = multer.diskStorage({
       'image/webp': '.webp',
       'image/gif': '.gif'
     };
-    const safeExt = extByMime[file.mimetype] || '.png';
+    const safeExt = extByMime[file.mimetype] || ALLOWED_MEDIA_MIMES[file.mimetype]?.ext || '.bin';
     cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${safeExt}`);
   }
 });
@@ -265,6 +277,118 @@ const upload = multer({
     }
   }
 });
+
+const uploadMedia = multer({
+  storage,
+  limits: { fileSize: 25 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype && ALLOWED_MEDIA_MIMES[file.mimetype]) {
+      cb(null, true);
+    } else {
+      cb(new Error('Разрешены только MP3, WAV, OGG, M4A, MP4 и WebM (до 25 МБ)'));
+    }
+  }
+});
+
+function parsePlainTextQuiz(rawText, fallbackTitle = 'Импортированный квиз') {
+  const lines = String(rawText || '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim());
+
+  let title = String(fallbackTitle || 'Импортированный квиз').trim();
+  const blocks = [];
+  let current = [];
+
+  for (const line of lines) {
+    if (!line) {
+      if (current.length) {
+        blocks.push(current);
+        current = [];
+      }
+      continue;
+    }
+    if (!blocks.length && !current.length && line.startsWith('# ')) {
+      title = line.slice(2).trim() || title;
+      continue;
+    }
+    current.push(line);
+  }
+  if (current.length) blocks.push(current);
+
+  const questions = [];
+  for (const block of blocks) {
+    const qText = block[0].replace(/^(?:Q\d*[:.)]\s*|\d+[.)]\s*)/i, '').trim();
+    if (!qText) continue;
+
+    const options = [];
+    const correct = [];
+    let explanation = '';
+    let hostNotes = '';
+    const textAnswers = [];
+
+    for (let i = 1; i < block.length; i++) {
+      const line = block[i];
+      if (/^(?:Пояснение|Объяснение|Explanation|Info)\s*:/i.test(line)) {
+        explanation = line.replace(/^[^:]+:\s*/, '').trim();
+      } else if (/^(?:Заметка|Ведущему|Note)\s*:/i.test(line)) {
+        hostNotes = line.replace(/^[^:]+:\s*/, '').trim();
+      } else if (/^(?:Ответ|Answer)\s*:/i.test(line)) {
+        const ans = line.replace(/^[^:]+:\s*/, '').trim();
+        if (ans) {
+          ans.split(/[;|]/).forEach((part) => {
+            const cleaned = part.trim();
+            if (cleaned) textAnswers.push(cleaned);
+          });
+        }
+      } else {
+        const isMarkedCorrect =
+          /^\s*(?:\*|\+|\[x\]|✓|✔)/i.test(line) || /\s*(?:\*|✓|✔|\(верно\)|\(правильно\))\s*$/i.test(line);
+        const optText = line
+          .replace(/^\s*(?:\*|\+|\[x\]|\[ \]|-|•|✓|✔|[A-Ha-hА-Да-д\d][.)])\s*/i, '')
+          .replace(/\s*(?:\*|✓|✔|\(верно\)|\(правильно\))\s*$/i, '')
+          .trim();
+        if (optText) {
+          if (isMarkedCorrect) correct.push(options.length);
+          options.push(optText);
+        }
+      }
+    }
+
+    if (options.length >= 2) {
+      const type =
+        options.length === 2 &&
+        options.every((o) => /^(правда|ложь|да|нет|true|false)$/i.test(o))
+          ? 'boolean'
+          : correct.length > 1
+            ? 'multiple'
+            : 'single';
+      questions.push({
+        type,
+        text: qText,
+        options,
+        correct: correct.length ? correct : [0],
+        explanation,
+        hostNotes,
+        timeLimit: type === 'boolean' ? 25 : 45,
+        points: 100
+      });
+    } else if (textAnswers.length > 0) {
+      questions.push({
+        type: 'text',
+        text: qText,
+        options: [],
+        correct: textAnswers,
+        explanation,
+        hostNotes,
+        timeLimit: 60,
+        points: 150
+      });
+    }
+  }
+
+  return { title, description: 'Импортировано из текста', questions };
+}
 
 // Public endpoints
 app.get('/api/health', (_req, res) => {
@@ -415,19 +539,82 @@ app.post('/api/host/upload', requireHostAuth, upload.single('image'), (req, res)
   res.json({ url: `/uploads/${req.file.filename}` });
 });
 
+app.post('/api/host/upload-media', requireHostAuth, (req, res) => {
+  uploadMedia.single('media')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ error: err.message || 'Ошибка загрузки медиафайла' });
+    }
+    if (!req.file) return res.status(400).json({ error: 'Медиафайл не загружен' });
+    const meta = ALLOWED_MEDIA_MIMES[req.file.mimetype] || { type: 'audio' };
+    res.json({ url: `/uploads/${req.file.filename}`, mediaType: meta.type });
+  });
+});
+
+app.get('/api/host/quizzes/:id/export', requireHostAuth, (req, res) => {
+  const quiz = getQuiz(req.params.id);
+  if (!quiz) return res.status(404).json({ error: 'Квиз не найден' });
+  const exportPayload = {
+    format: 'kviz-studio-v2',
+    exportedAt: new Date().toISOString(),
+    title: quiz.title,
+    description: quiz.description,
+    questions: quiz.questions.map(({ id: _id, ...q }) => q)
+  };
+  res.setHeader('Content-Disposition', `attachment; filename="quiz-${quiz.id.slice(0, 8)}.json"`);
+  res.json(exportPayload);
+});
+
+app.post('/api/host/quizzes/import', requireHostAuth, (req, res) => {
+  try {
+    const { json, rawText, title } = req.body || {};
+    let parsed = null;
+    if (json && typeof json === 'object') {
+      parsed = json;
+    } else if (typeof rawText === 'string' && rawText.trim()) {
+      const trimmed = rawText.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        const obj = JSON.parse(trimmed);
+        parsed = Array.isArray(obj) ? { title: title || 'Импортированный квиз', questions: obj } : obj;
+      } else {
+        parsed = parsePlainTextQuiz(trimmed, title);
+      }
+    }
+    if (!parsed || !Array.isArray(parsed.questions) || !parsed.questions.length) {
+      return res.status(400).json({
+        error: 'Не удалось распознать ни одного вопроса. Проверьте JSON или текстовый формат.'
+      });
+    }
+    const saved = saveQuiz({
+      title: parsed.title || title || 'Импортированный квиз',
+      description: parsed.description || '',
+      questions: parsed.questions
+    });
+    res.json(saved);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Ошибка импорта квиза' });
+  }
+});
+
 app.get('/api/host/rooms', requireHostAuth, (_req, res) => {
   res.json(gameManager.listRooms());
 });
 
 app.post('/api/host/rooms', requireHostAuth, (req, res) => {
-  const { quizId, mode, teamScoring, speedBonus, theme } = req.body || {};
+  const { quizId, mode, teamScoring, speedBonus, streakBonus, theme, music } = req.body || {};
   const quiz = getQuiz(quizId);
   if (!quiz) return res.status(404).json({ error: 'Квиз не найден' });
   if (!quiz.questions.length) {
     return res.status(400).json({ error: 'Добавьте хотя бы один вопрос перед запуском' });
   }
 
-  const room = gameManager.createRoom(quiz, { mode, teamScoring, speedBonus, theme });
+  const room = gameManager.createRoom(quiz, {
+    mode,
+    teamScoring,
+    speedBonus,
+    streakBonus,
+    theme,
+    music
+  });
   res.json(gameManager.buildHostState(room));
 });
 
@@ -470,16 +657,24 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('player:answer', ({ value } = {}, cb) => {
+  socket.on('player:answer', ({ value, wager } = {}, cb) => {
     if (socket.data.role !== 'player' || !socket.data.roomCode || !socket.data.playerId) {
       return cb?.({ ok: false, error: 'Сессия игрока не найдена' });
     }
     try {
-      gameManager.submitAnswer(socket.data.roomCode, socket.data.playerId, value);
+      gameManager.submitAnswer(socket.data.roomCode, socket.data.playerId, value, wager);
       cb?.({ ok: true });
     } catch (err) {
       cb?.({ ok: false, error: err.message });
     }
+  });
+
+  socket.on('player:reaction', ({ emoji } = {}, cb) => {
+    if (socket.data.role !== 'player' || !socket.data.roomCode || !socket.data.playerId) {
+      return cb?.({ ok: false });
+    }
+    const ok = gameManager.sendReaction(socket.data.roomCode, socket.data.playerId, emoji);
+    cb?.({ ok });
   });
 
   socket.on('player:leave', (_payload, cb) => {
@@ -551,6 +746,10 @@ io.on('connection', (socket) => {
   socket.on('host:next', withHostAuth(({ code }) => gameManager.nextQuestion(code)));
   socket.on('host:end-question', withHostAuth(({ code }) => gameManager.enterReview(code)));
   socket.on('host:toggle-pause', withHostAuth(({ code }) => gameManager.togglePause(code)));
+  socket.on(
+    'host:extend-timer',
+    withHostAuth(({ code, seconds }) => gameManager.extendTimer(code, seconds))
+  );
   socket.on('host:leaderboard', withHostAuth(({ code }) => gameManager.showLeaderboard(code)));
   socket.on('host:finish', withHostAuth(({ code }) => gameManager.finishGame(code)));
   socket.on('host:kick', withHostAuth(({ code, playerId }) => gameManager.kickPlayer(code, playerId)));
@@ -561,6 +760,10 @@ io.on('connection', (socket) => {
   socket.on(
     'host:set-theme',
     withHostAuth(({ code, theme }) => gameManager.setRoomTheme(code, theme))
+  );
+  socket.on(
+    'host:set-music',
+    withHostAuth(({ code, enabled }) => gameManager.setRoomMusic(code, enabled))
   );
   socket.on(
     'host:override',

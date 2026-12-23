@@ -61,6 +61,15 @@ export const api = {
     form.append('image', file);
     return request('/api/host/upload', { method: 'POST', body: form, hostAuth: true });
   },
+  uploadMedia: (file) => {
+    const form = new FormData();
+    form.append('media', file);
+    return request('/api/host/upload-media', { method: 'POST', body: form, hostAuth: true });
+  },
+  exportQuiz: (id) =>
+    request(`/api/host/quizzes/${encodeURIComponent(id)}/export`, { hostAuth: true }),
+  importQuiz: (payload) =>
+    request('/api/host/quizzes/import', { method: 'POST', body: payload, hostAuth: true }),
   listRooms: () => request('/api/host/rooms', { hostAuth: true }),
   createRoom: (payload) => request('/api/host/rooms', { method: 'POST', body: payload, hostAuth: true }),
   deleteRoom: (code) =>

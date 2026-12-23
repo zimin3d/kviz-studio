@@ -1,5 +1,29 @@
-import React, { useState } from 'react';
-import { Trophy, Users, User } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Trophy, Users, User, Flame, ArrowUp, ArrowDown } from 'lucide-react';
+
+const CONFETTI_PIECES = Array.from({ length: 28 }, (_, i) => ({
+  id: i,
+  left: `${(i * 37) % 100}%`,
+  delay: `${(i % 7) * 0.18}s`,
+  duration: `${2.6 + (i % 5) * 0.45}s`,
+  color: ['#F2A93B', '#34C77B', '#4EA8DE', '#F472B6', '#B794F4', '#E07A5F'][i % 6]
+}));
+
+function RankDeltaBadge({ delta }) {
+  if (!delta) return null;
+  if (delta > 0) {
+    return (
+      <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 tabular-nums shrink-0">
+        <ArrowUp className="w-3 h-3" />+{delta}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400 tabular-nums shrink-0">
+      <ArrowDown className="w-3 h-3" />{delta}
+    </span>
+  );
+}
 
 export default function LeaderboardView({
   leaderboard,
@@ -10,6 +34,23 @@ export default function LeaderboardView({
   isFinal = false
 }) {
   const [tab, setTab] = useState(mode === 'team' ? 'teams' : 'players');
+  const [revealStage, setRevealStage] = useState(isFinal ? 0 : 3);
+
+  useEffect(() => {
+    if (!isFinal) {
+      setRevealStage(3);
+      return;
+    }
+    setRevealStage(0);
+    const t1 = setTimeout(() => setRevealStage(1), 220); // 3rd place
+    const t2 = setTimeout(() => setRevealStage(2), 950); // 2nd place
+    const t3 = setTimeout(() => setRevealStage(3), 1750); // 1st place + confetti
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
+    };
+  }, [isFinal]);
 
   if (!leaderboard) return null;
 
@@ -67,79 +108,99 @@ export default function LeaderboardView({
         </div>
       )}
 
-      {/* Natural DOM order [#1, #2, #3] with responsive visual podium order */}
+      {/* Natural DOM order [#1, #2, #3] with staged 3 -> 2 -> 1 reveal & confetti */}
       {isFinal && top3.length > 0 && (
-        <div className={`grid ${gridColsClass} gap-2.5 items-end pt-2`}>
-          {top3.map((entry) => {
-            const isFirst = entry.rank === 1;
-            const isSecond = entry.rank === 2;
-            const orderClass =
-              top3.length >= 3
-                ? isFirst
-                  ? 'sm:order-2'
-                  : isSecond
-                    ? 'sm:order-1'
-                    : 'sm:order-3'
-                : '';
-            const heightClass = isFirst
-              ? 'sm:min-h-[152px]'
-              : isSecond
-                ? 'sm:min-h-[124px]'
-                : 'sm:min-h-[108px]';
-            const delayMs = isFirst ? 560 : isSecond ? 280 : 60;
-            const isHighlighted = isTeamView
-              ? entry.id === highlightTeamId
-              : entry.id === highlightPlayerId;
+        <div className="relative">
+          {revealStage >= 3 && (
+            <div className="confetti-layer" aria-hidden="true">
+              {CONFETTI_PIECES.map((c) => (
+                <span
+                  key={c.id}
+                  className="confetti-piece"
+                  style={{
+                    left: c.left,
+                    backgroundColor: c.color,
+                    animationDelay: c.delay,
+                    animationDuration: c.duration
+                  }}
+                />
+              ))}
+            </div>
+          )}
+          <div className={`grid ${gridColsClass} gap-2.5 items-end pt-2 relative z-10`}>
+            {top3.map((entry) => {
+              const isFirst = entry.rank === 1;
+              const isSecond = entry.rank === 2;
+              const minStage = isFirst ? 3 : isSecond ? 2 : 1;
+              const visible = revealStage >= minStage;
+              const orderClass =
+                top3.length >= 3
+                  ? isFirst
+                    ? 'sm:order-2'
+                    : isSecond
+                      ? 'sm:order-1'
+                      : 'sm:order-3'
+                  : '';
+              const heightClass = isFirst
+                ? 'sm:min-h-[164px]'
+                : isSecond
+                  ? 'sm:min-h-[132px]'
+                  : 'sm:min-h-[112px]';
+              const isHighlighted = isTeamView
+                ? entry.id === highlightTeamId
+                : entry.id === highlightPlayerId;
 
-            return (
-              <div
-                key={entry.id}
-                style={{
-                  animationDelay: `${delayMs}ms`,
-                  borderColor: isFirst
-                    ? 'var(--accent-amber)'
-                    : isSecond
-                      ? 'var(--podium-2-border)'
-                      : 'var(--podium-3-border)',
-                  backgroundColor: isFirst
-                    ? 'var(--accent-surface)'
-                    : isSecond
-                      ? 'var(--podium-2-bg)'
-                      : 'var(--podium-3-bg)'
-                }}
-                className={`animate-podium-rise ${orderClass} rounded-2xl border-2 p-3.5 flex flex-col justify-between text-center ${heightClass}`}
-              >
-                <div className="flex flex-col items-center gap-1">
-                  {isFirst && <Trophy className="w-5 h-5 text-[var(--accent-amber)] mb-0.5" />}
-                  <span
-                    className={`font-display tabular-nums text-lg font-semibold ${
-                      isFirst ? 'text-[var(--accent-amber)]' : 'text-[var(--ink-muted)]'
-                    }`}
-                  >
-                    #{entry.rank}
-                  </span>
-                </div>
-                <div className="mt-2 space-y-1">
-                  <div className="text-sm font-semibold leading-tight break-words line-clamp-2">
-                    {entry.name}
-                  </div>
-                  {isHighlighted && (
-                    <span className="inline-block text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-amber)]">
-                      {isTeamView ? 'Ваша команда' : 'Вы'}
+              return (
+                <div
+                  key={entry.id}
+                  style={{
+                    borderColor: isFirst
+                      ? 'var(--accent-amber)'
+                      : isSecond
+                        ? 'var(--podium-2-border)'
+                        : 'var(--podium-3-border)',
+                    backgroundColor: isFirst
+                      ? 'var(--accent-surface)'
+                      : isSecond
+                        ? 'var(--podium-2-bg)'
+                        : 'var(--podium-3-bg)'
+                  }}
+                  className={`${orderClass} rounded-2xl border-2 p-3.5 flex flex-col justify-between text-center transition-all duration-500 ${heightClass} ${
+                    visible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-6 scale-95'
+                  }`}
+                >
+                  <div className="flex flex-col items-center gap-1">
+                    {isFirst && <Trophy className="w-6 h-6 text-[var(--accent-amber)] mb-0.5" />}
+                    <span
+                      className={`font-display tabular-nums text-lg font-semibold ${
+                        isFirst ? 'text-[var(--accent-amber)]' : 'text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      #{entry.rank}
                     </span>
-                  )}
-                  {isTeamView && entry.members?.length > 0 && (
-                    <div className="text-[11px] text-[var(--ink-muted)] truncate">
-                      {entry.members.map((m) => m.name).join(', ')}
+                  </div>
+                  <div className="mt-2 space-y-1">
+                    <div className="text-sm font-semibold leading-tight break-words line-clamp-2">
+                      {entry.name}
                     </div>
-                  )}
-                  <div className="font-display tabular-nums text-base text-[var(--accent-amber)] pt-0.5">
-                    {entry.score}
+                    {isHighlighted && (
+                      <span className="inline-block text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-amber)]">
+                        {isTeamView ? 'Ваша команда' : 'Вы'}
+                      </span>
+                    )}
+                    {isTeamView && entry.members?.length > 0 && (
+                      <div className="text-[11px] text-[var(--ink-muted)] truncate">
+                        {entry.members.map((m) => m.name).join(', ')}
+                      </div>
+                    )}
+                    <div className="font-display tabular-nums text-base text-[var(--accent-amber)] pt-0.5">
+                      {entry.score}
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -185,11 +246,21 @@ export default function LeaderboardView({
                     )}
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-medium truncate">{entry.name}</span>
                         {isHighlighted && (
                           <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-amber)] shrink-0">
                             {isTeamView ? 'Ваша' : 'Вы'}
+                          </span>
+                        )}
+                        {!isFinal && <RankDeltaBadge delta={entry.rankDelta} />}
+                        {entry.streak >= 2 && (
+                          <span
+                            title={`Серия правильных ответов: ${entry.streak}`}
+                            className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 tabular-nums shrink-0"
+                          >
+                            <Flame className="w-3 h-3" />
+                            {entry.streak}
                           </span>
                         )}
                       </div>

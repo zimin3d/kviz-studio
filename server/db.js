@@ -51,7 +51,36 @@ db.exec(`
     key TEXT PRIMARY KEY,
     applied_at INTEGER NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS active_rooms (
+    code TEXT PRIMARY KEY,
+    state_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
 `);
+
+// Safe additive migrations for existing databases
+const questionColumns = new Set(
+  db
+    .prepare('PRAGMA table_info(questions)')
+    .all()
+    .map((c) => c.name)
+);
+if (!questionColumns.has('host_notes')) {
+  db.exec("ALTER TABLE questions ADD COLUMN host_notes TEXT NOT NULL DEFAULT '';");
+}
+if (!questionColumns.has('media_url')) {
+  db.exec("ALTER TABLE questions ADD COLUMN media_url TEXT NOT NULL DEFAULT '';");
+}
+if (!questionColumns.has('media_type')) {
+  db.exec("ALTER TABLE questions ADD COLUMN media_type TEXT NOT NULL DEFAULT '';");
+}
+if (!questionColumns.has('multiplier')) {
+  db.exec('ALTER TABLE questions ADD COLUMN multiplier REAL NOT NULL DEFAULT 1;');
+}
+if (!questionColumns.has('is_wager')) {
+  db.exec('ALTER TABLE questions ADD COLUMN is_wager INTEGER NOT NULL DEFAULT 0;');
+}
 
 function parseJsonSafe(str, fallback) {
   try {
@@ -73,12 +102,17 @@ const ORPHAN_GRACE_MS = 10 * 60 * 1000;
 
 export function cleanupOrphanUploads() {
   try {
-    const used = new Set(
-      db
-        .prepare("SELECT DISTINCT image_url FROM questions WHERE image_url LIKE '/uploads/%'")
-        .all()
-        .map((r) => path.basename(r.image_url))
-    );
+    const used = new Set();
+    for (const r of db
+      .prepare("SELECT DISTINCT image_url FROM questions WHERE image_url LIKE '/uploads/%'")
+      .all()) {
+      used.add(path.basename(r.image_url));
+    }
+    for (const r of db
+      .prepare("SELECT DISTINCT media_url FROM questions WHERE media_url LIKE '/uploads/%'")
+      .all()) {
+      used.add(path.basename(r.media_url));
+    }
     const now = Date.now();
     for (const file of fs.readdirSync(UPLOADS_DIR)) {
       if (used.has(file)) continue;
@@ -124,7 +158,7 @@ export function getQuiz(id) {
 
   const questions = db
     .prepare(
-      `SELECT id, position, type, text, image_url, options_json, correct_json, explanation, time_limit, points
+      `SELECT id, position, type, text, image_url, media_url, media_type, options_json, correct_json, explanation, host_notes, time_limit, points, multiplier, is_wager
        FROM questions
        WHERE quiz_id = ?
        ORDER BY position ASC`
@@ -135,11 +169,16 @@ export function getQuiz(id) {
       type: row.type,
       text: row.text,
       imageUrl: row.image_url,
+      mediaUrl: row.media_url || '',
+      mediaType: row.media_type || '',
       options: parseJsonSafe(row.options_json, []),
       correct: parseJsonSafe(row.correct_json, []),
       explanation: row.explanation,
+      hostNotes: row.host_notes || '',
       timeLimit: row.time_limit,
-      points: row.points
+      points: row.points,
+      multiplier: Number(row.multiplier) || 1,
+      isWager: Boolean(row.is_wager)
     }));
 
   return {
@@ -179,19 +218,29 @@ export function saveQuiz(payload) {
 
     const insertQ = db.prepare(
       `INSERT INTO questions
-        (id, quiz_id, position, type, text, image_url, options_json, correct_json, explanation, time_limit, points)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        (id, quiz_id, position, type, text, image_url, media_url, media_type, options_json, correct_json, explanation, host_notes, time_limit, points, multiplier, is_wager)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     questions.forEach((q, idx) => {
       const qId = q.id && typeof q.id === 'string' ? q.id.slice(0, 64) : crypto.randomUUID();
-      const type = ['single', 'multiple', 'text'].includes(q.type) ? q.type : 'single';
-      const options = Array.isArray(q.options)
+      const type = ['single', 'multiple', 'boolean', 'order', 'text'].includes(q.type) ? q.type : 'single';
+      let options = Array.isArray(q.options)
         ? q.options.slice(0, 8).map((o) => String(o || '').trim().slice(0, 240))
         : [];
-      const correct = Array.isArray(q.correct) ? q.correct.slice(0, 20) : [];
+      if (type === 'boolean' && options.length < 2) {
+        options = ['Правда', 'Ложь'];
+      }
+      let correct = Array.isArray(q.correct) ? q.correct.slice(0, 20) : [];
+      if (type === 'order' && correct.length !== options.length) {
+        correct = options.map((_, i) => i);
+      }
       const timeLimit = Math.max(5, Math.min(300, Number(q.timeLimit) || 45));
       const points = Math.max(10, Math.min(10000, Number(q.points) || 100));
+      const multiplier = Number(q.multiplier) === 2 ? 2 : 1;
+      const isWager = q.isWager ? 1 : 0;
+      const mediaUrl = sanitizeImageUrl(q.mediaUrl);
+      const mediaType = mediaUrl && ['audio', 'video'].includes(q.mediaType) ? q.mediaType : '';
 
       insertQ.run(
         qId,
@@ -200,11 +249,16 @@ export function saveQuiz(payload) {
         type,
         String(q.text || '').trim().slice(0, 1200),
         sanitizeImageUrl(q.imageUrl),
+        mediaUrl,
+        mediaType,
         JSON.stringify(options),
         JSON.stringify(correct),
         String(q.explanation || '').trim().slice(0, 1200),
+        String(q.hostNotes || '').trim().slice(0, 1200),
         timeLimit,
-        points
+        points,
+        multiplier,
+        isWager
       );
     });
 
@@ -273,6 +327,41 @@ export function listGameHistory(limit = 20) {
       finishedAt: r.finished_at,
       results: parseJsonSafe(r.results_json, {})
     }));
+}
+
+export function saveActiveRoom(code, snapshot) {
+  try {
+    db.prepare(
+      `INSERT INTO active_rooms (code, state_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(code) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at`
+    ).run(String(code), JSON.stringify(snapshot), Date.now());
+  } catch (err) {
+    console.error('Failed to persist active room:', err.message);
+  }
+}
+
+export function deleteActiveRoom(code) {
+  try {
+    db.prepare('DELETE FROM active_rooms WHERE code = ?').run(String(code));
+  } catch {
+    // Non-fatal
+  }
+}
+
+export function loadActiveRooms(maxAgeMs = 12 * 60 * 60 * 1000) {
+  try {
+    const cutoff = Date.now() - maxAgeMs;
+    db.prepare('DELETE FROM active_rooms WHERE updated_at < ?').run(cutoff);
+    return db
+      .prepare('SELECT code, state_json, updated_at FROM active_rooms ORDER BY updated_at DESC')
+      .all()
+      .map((r) => parseJsonSafe(r.state_json, null))
+      .filter(Boolean);
+  } catch (err) {
+    console.error('Failed to load active rooms:', err.message);
+    return [];
+  }
 }
 
 function hasSeedRun(key) {

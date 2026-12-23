@@ -8,6 +8,10 @@ import {
   ChevronUp,
   ChevronDown,
   Image as ImageIcon,
+  Music,
+  Upload,
+  Sparkles,
+  StickyNote,
   Check,
   Download,
   X,
@@ -30,11 +34,26 @@ function createEmptyQuestion(type = 'single') {
     type,
     text: '',
     imageUrl: '',
-    options: type === 'text' ? [] : ['', '', '', ''],
-    correct: type === 'text' ? [''] : [0],
+    mediaUrl: '',
+    mediaType: '',
+    options:
+      type === 'text'
+        ? []
+        : type === 'boolean'
+          ? ['Правда', 'Ложь']
+          : ['', '', '', ''],
+    correct:
+      type === 'text'
+        ? ['']
+        : type === 'order'
+          ? [0, 1, 2, 3]
+          : [0],
     explanation: '',
-    timeLimit: 45,
-    points: 100
+    hostNotes: '',
+    timeLimit: type === 'boolean' ? 25 : 45,
+    points: 100,
+    multiplier: 1,
+    isWager: false
   };
 }
 
@@ -45,6 +64,7 @@ function isQuestionValid(q) {
   }
   const opts = Array.isArray(q.options) ? q.options.map((s) => String(s || '').trim()) : [];
   if (opts.length < 2 || opts.some((s) => !s)) return false;
+  if (q.type === 'order') return true;
   return Array.isArray(q.correct) && q.correct.length > 0;
 }
 
@@ -59,15 +79,21 @@ export default function EditorPage({ quizId }) {
   const [loading, setLoading] = useState(Boolean(quizId));
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
   const [isDirty, setIsDirty] = useState(false);
   const [error, setError] = useState('');
   const [confirmExitOpen, setConfirmExitOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importing, setImporting] = useState(false);
   const [uiTheme, setUiTheme] = useState(getSavedTheme);
   const [undoDelete, setUndoDelete] = useState(null); // { question, index }
 
   const fileInputRef = useRef(null);
+  const mediaInputRef = useRef(null);
+  const importFileRef = useRef(null);
   const undoTimerRef = useRef(null);
 
   useEffect(() => {
@@ -142,9 +168,30 @@ export default function EditorPage({ quizId }) {
             ? activeQuestion._savedTextCorrect
             : ['']
       });
+    } else if (newType === 'boolean') {
+      updateQuestion({
+        type: 'boolean',
+        _savedOptions: activeQuestion.type !== 'text' ? activeQuestion.options : activeQuestion._savedOptions,
+        _savedChoiceCorrect: activeQuestion.type !== 'text' ? activeQuestion.correct : activeQuestion._savedChoiceCorrect,
+        options: ['Правда', 'Ложь'],
+        correct: [0],
+        timeLimit: activeQuestion.timeLimit === 45 ? 25 : activeQuestion.timeLimit
+      });
+    } else if (newType === 'order') {
+      const restoredOpts =
+        activeQuestion.type !== 'boolean' && activeQuestion.options.length >= 2
+          ? activeQuestion.options
+          : Array.isArray(activeQuestion._savedOptions) && activeQuestion._savedOptions.length >= 2
+            ? activeQuestion._savedOptions
+            : ['', '', '', ''];
+      updateQuestion({
+        type: 'order',
+        options: restoredOpts,
+        correct: restoredOpts.map((_, i) => i)
+      });
     } else {
       const restoredOpts =
-        activeQuestion.options.length >= 2
+        activeQuestion.type !== 'boolean' && activeQuestion.options.length >= 2
           ? activeQuestion.options
           : Array.isArray(activeQuestion._savedOptions) && activeQuestion._savedOptions.length >= 2
             ? activeQuestion._savedOptions
@@ -242,6 +289,47 @@ export default function EditorPage({ quizId }) {
     }
   }
 
+  async function handleMediaUpload(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingMedia(true);
+    setError('');
+    try {
+      const { url, mediaType } = await api.uploadMedia(file);
+      updateQuestion({ mediaUrl: url, mediaType });
+    } catch (err) {
+      setError(err.message || 'Не удалось загрузить аудио/видео');
+    } finally {
+      setUploadingMedia(false);
+    }
+  }
+
+  async function handleImportSubmit() {
+    if (!importText.trim()) return;
+    setImporting(true);
+    setError('');
+    try {
+      const imported = await api.importQuiz({ rawText: importText, title: title || 'Импортированный квиз' });
+      setCurrentQuizId(imported.id);
+      setTitle(imported.title);
+      setDescription(imported.description || '');
+      setQuestions(imported.questions.length ? imported.questions : [createEmptyQuestion('single')]);
+      setSelectedIndex(0);
+      setIsDirty(false);
+      setImportOpen(false);
+      setImportText('');
+      setSavedNotice(`Импортировано (${imported.questions.length} вопр.)`);
+      setTimeout(() => setSavedNotice(''), 2600);
+      window.history.replaceState({}, '', `/host/editor/${imported.id}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    } catch (err) {
+      setError(err.message || 'Ошибка импорта');
+    } finally {
+      setImporting(false);
+    }
+  }
+
   function validateQuiz() {
     if (!title.trim()) return { msg: 'Введите название квиза', index: null };
     for (let i = 0; i < questions.length; i++) {
@@ -283,14 +371,21 @@ export default function EditorPage({ quizId }) {
           type: q.type,
           text: q.text.trim(),
           imageUrl: q.imageUrl || '',
-          explanation: q.explanation.trim(),
+          mediaUrl: q.mediaUrl || '',
+          mediaType: q.mediaType || '',
+          explanation: (q.explanation || '').trim(),
+          hostNotes: (q.hostNotes || '').trim(),
           timeLimit: Math.max(5, Math.min(300, Number(q.timeLimit) || 45)),
           points: Math.max(10, Math.min(10000, Number(q.points) || 100)),
+          multiplier: Number(q.multiplier) === 2 ? 2 : 1,
+          isWager: Boolean(q.isWager),
           options: q.type === 'text' ? [] : q.options.map((o) => o.trim()),
           correct:
             q.type === 'text'
               ? q.correct.map((s) => String(s).trim()).filter(Boolean)
-              : q.correct
+              : q.type === 'order'
+                ? q.options.map((_, i) => i)
+                : q.correct
         }))
       };
 
@@ -401,6 +496,16 @@ export default function EditorPage({ quizId }) {
 
             <button
               type="button"
+              onClick={() => setImportOpen(true)}
+              className="btn-tactile btn-secondary rounded-xl px-3 py-2 text-xs flex items-center gap-1.5 min-h-[38px]"
+              title="Импортировать квиз из JSON или текста"
+            >
+              <Upload className="w-4 h-4" />
+              <span className="hidden sm:inline">Импорт</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleExportJson}
               className="btn-tactile btn-secondary rounded-xl px-3 py-2 text-xs flex items-center gap-1.5 min-h-[38px]"
               title="Экспорт в JSON"
@@ -506,9 +611,23 @@ export default function EditorPage({ quizId }) {
                               ? 'Один'
                               : q.type === 'multiple'
                                 ? 'Несколько'
-                                : 'Текст'}
+                                : q.type === 'boolean'
+                                  ? 'Правда/Ложь'
+                                  : q.type === 'order'
+                                    ? 'Порядок'
+                                    : 'Текст'}
                           </span>
                           <span className="tabular-nums">· {q.timeLimit || 45}с</span>
+                          {Number(q.multiplier) === 2 && (
+                            <span className="text-[10px] font-bold px-1.5 rounded bg-[var(--accent-soft)] text-[var(--accent-amber)]">
+                              ×2
+                            </span>
+                          )}
+                          {q.isWager && (
+                            <span className="text-[10px] font-bold px-1.5 rounded bg-rose-500/15 text-rose-400">
+                              Ставка
+                            </span>
+                          )}
                         </span>
                         {!valid && (
                           <span
@@ -583,11 +702,13 @@ export default function EditorPage({ quizId }) {
               <div
                 role="tablist"
                 aria-label="Тип вопроса"
-                className="inline-flex rounded-xl p-1 bg-[var(--bg-input)] border border-[var(--border-hairline)]"
+                className="inline-flex flex-wrap rounded-xl p-1 bg-[var(--bg-input)] border border-[var(--border-hairline)] gap-0.5"
               >
                 {[
                   { id: 'single', label: 'Один вариант' },
                   { id: 'multiple', label: 'Несколько' },
+                  { id: 'boolean', label: 'Правда / Ложь' },
+                  { id: 'order', label: 'Порядок' },
                   { id: 'text', label: 'Текстовый' }
                 ].map((t) => (
                   <button
@@ -596,7 +717,7 @@ export default function EditorPage({ quizId }) {
                     role="tab"
                     aria-selected={activeQuestion.type === t.id}
                     onClick={() => changeQuestionType(t.id)}
-                    className={`btn-tactile px-3 py-1.5 rounded-lg text-xs font-medium min-h-[34px] ${
+                    className={`btn-tactile px-2.5 py-1.5 rounded-lg text-xs font-medium min-h-[34px] ${
                       activeQuestion.type === t.id
                         ? 'bg-[var(--bg-elevated)] text-[var(--ink-primary)]'
                         : 'text-[var(--ink-muted)]'
@@ -661,19 +782,71 @@ export default function EditorPage({ quizId }) {
               )}
             </div>
 
+            {/* Audio / Video attachment */}
+            <div className="space-y-2">
+              <span className="block text-xs text-[var(--ink-muted)]">
+                Аудио или видео для экрана ТВ (необязательно, до 25 МБ)
+              </span>
+              <input
+                ref={mediaInputRef}
+                type="file"
+                accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,video/mp4,video/webm"
+                onChange={handleMediaUpload}
+                className="hidden"
+              />
+              {activeQuestion.mediaUrl ? (
+                <div className="rounded-2xl bg-[var(--bg-stage)] border border-[var(--border-hairline)] p-3 flex flex-col sm:flex-row items-center gap-3">
+                  {activeQuestion.mediaType === 'video' ? (
+                    <video
+                      src={activeQuestion.mediaUrl}
+                      controls
+                      className="max-h-48 rounded-xl w-full sm:w-auto"
+                    />
+                  ) : (
+                    <audio src={activeQuestion.mediaUrl} controls className="w-full" />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => updateQuestion({ mediaUrl: '', mediaType: '' })}
+                    className="btn-tactile shrink-0 bg-[var(--bg-panel)] border border-[var(--border-hairline)] rounded-xl px-3 py-1.5 text-xs text-[var(--signal-wrong)] flex items-center gap-1 min-h-[34px]"
+                  >
+                    <X className="w-3.5 h-3.5" /> Удалить
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={uploadingMedia}
+                  onClick={() => mediaInputRef.current?.click()}
+                  className="btn-tactile w-full rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-input)] py-3.5 text-sm text-[var(--ink-muted)] flex items-center justify-center gap-2"
+                >
+                  <Music className="w-4 h-4" />
+                  {uploadingMedia ? 'Загружаем медиа…' : 'Прикрепить аудио (MP3/WAV/OGG) или видео (MP4/WebM)'}
+                </button>
+              )}
+            </div>
+
             {/* Options / Answers */}
             {activeQuestion.type !== 'text' ? (
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-[var(--ink-muted)]">
-                    Варианты ответа (нажмите букву слева, чтобы отметить правильный)
+                    {activeQuestion.type === 'order'
+                      ? 'Запишите элементы в ПРАВИЛЬНОМ порядке (игрокам они придут перемешанными)'
+                      : 'Варианты ответа (нажмите букву слева, чтобы отметить правильный)'}
                   </span>
-                  {activeQuestion.options.length < 8 && (
+                  {activeQuestion.type !== 'boolean' && activeQuestion.options.length < 8 && (
                     <button
                       type="button"
-                      onClick={() =>
-                        updateQuestion({ options: [...activeQuestion.options, ''] })
-                      }
+                      onClick={() => {
+                        const nextOpts = [...activeQuestion.options, ''];
+                        updateQuestion({
+                          options: nextOpts,
+                          ...(activeQuestion.type === 'order'
+                            ? { correct: nextOpts.map((_, i) => i) }
+                            : {})
+                        });
+                      }}
                       className="text-xs text-[var(--accent-amber)] font-medium py-1 px-2 min-h-[34px]"
                     >
                       + Добавить вариант
@@ -686,29 +859,35 @@ export default function EditorPage({ quizId }) {
                     const isRight = activeQuestion.correct.includes(idx);
                     return (
                       <div key={idx} className="flex items-center gap-2.5">
-                        <button
-                          type="button"
-                          aria-label={`Отметить вариант ${LETTERS[idx]} как правильный`}
-                          aria-pressed={isRight}
-                          onClick={() => {
-                            if (activeQuestion.type === 'single') {
-                              updateQuestion({ correct: [idx] });
-                            } else {
-                              const next = isRight
-                                ? activeQuestion.correct.filter((i) => i !== idx)
-                                : [...activeQuestion.correct, idx];
-                              updateQuestion({ correct: next });
-                            }
-                          }}
-                          className={`btn-tactile w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
-                            isRight
-                              ? 'bg-[var(--signal-correct)] border-[var(--signal-correct)] text-[var(--signal-correct-ink)]'
-                              : 'bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--ink-muted)]'
-                          }`}
-                          title="Отметить как правильный"
-                        >
-                          {isRight ? <Check className="w-5 h-5 stroke-[2.5]" /> : LETTERS[idx]}
-                        </button>
+                        {activeQuestion.type === 'order' ? (
+                          <div className="w-10 h-10 rounded-xl bg-[var(--accent-surface)] border border-[var(--accent-amber)] text-[var(--accent-amber)] font-display tabular-nums flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label={`Отметить вариант ${LETTERS[idx]} как правильный`}
+                            aria-pressed={isRight}
+                            onClick={() => {
+                              if (activeQuestion.type === 'single' || activeQuestion.type === 'boolean') {
+                                updateQuestion({ correct: [idx] });
+                              } else {
+                                const next = isRight
+                                  ? activeQuestion.correct.filter((i) => i !== idx)
+                                  : [...activeQuestion.correct, idx];
+                                updateQuestion({ correct: next });
+                              }
+                            }}
+                            className={`btn-tactile w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
+                              isRight
+                                ? 'bg-[var(--signal-correct)] border-[var(--signal-correct)] text-[var(--signal-correct-ink)]'
+                                : 'bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--ink-muted)]'
+                            }`}
+                            title="Отметить как правильный"
+                          >
+                            {isRight ? <Check className="w-5 h-5 stroke-[2.5]" /> : LETTERS[idx]}
+                          </button>
+                        )}
 
                         <input
                           type="text"
@@ -719,19 +898,26 @@ export default function EditorPage({ quizId }) {
                             next[idx] = e.target.value;
                             updateQuestion({ options: next });
                           }}
-                          placeholder={`Вариант ${LETTERS[idx] || idx + 1}`}
+                          placeholder={
+                            activeQuestion.type === 'order'
+                              ? `Позиция ${idx + 1}`
+                              : `Вариант ${LETTERS[idx] || idx + 1}`
+                          }
                           className="input-field min-w-0 flex-1 rounded-xl px-3.5 py-2.5"
                         />
 
-                        {activeQuestion.options.length > 2 && (
+                        {activeQuestion.type !== 'boolean' && activeQuestion.options.length > 2 && (
                           <button
                             type="button"
                             aria-label={`Удалить вариант ${LETTERS[idx] || idx + 1}`}
                             onClick={() => {
                               const nextOpts = activeQuestion.options.filter((_, i) => i !== idx);
-                              const nextCorrect = activeQuestion.correct
-                                .filter((i) => i !== idx)
-                                .map((i) => (i > idx ? i - 1 : i));
+                              const nextCorrect =
+                                activeQuestion.type === 'order'
+                                  ? nextOpts.map((_, i) => i)
+                                  : activeQuestion.correct
+                                      .filter((i) => i !== idx)
+                                      .map((i) => (i > idx ? i - 1 : i));
                               updateQuestion({
                                 options: nextOpts,
                                 correct: nextCorrect.length ? nextCorrect : [0]
@@ -887,6 +1073,46 @@ export default function EditorPage({ quizId }) {
               </div>
             </div>
 
+            {/* Round Modifiers (x2 & Wager) */}
+            <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[var(--border-hairline)]">
+              <button
+                type="button"
+                aria-pressed={Number(activeQuestion.multiplier) === 2}
+                onClick={() =>
+                  updateQuestion({
+                    multiplier: Number(activeQuestion.multiplier) === 2 ? 1 : 2,
+                    isWager: false
+                  })
+                }
+                className={`btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border min-h-[38px] ${
+                  Number(activeQuestion.multiplier) === 2
+                    ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)] text-[var(--accent-amber)]'
+                    : 'bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--ink-muted)]'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Двойные очки (×2)
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={Boolean(activeQuestion.isWager)}
+                onClick={() =>
+                  updateQuestion({
+                    isWager: !activeQuestion.isWager,
+                    multiplier: 1
+                  })
+                }
+                className={`btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border min-h-[38px] ${
+                  activeQuestion.isWager
+                    ? 'bg-rose-500/15 border-rose-400 text-rose-300'
+                    : 'bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--ink-muted)]'
+                }`}
+              >
+                🎲 Ва-банк (риск-ставка)
+              </button>
+            </div>
+
             {/* Explanation */}
             <div>
               <label htmlFor="question-expl-input" className="block text-xs text-[var(--ink-muted)] mb-2">
@@ -895,9 +1121,28 @@ export default function EditorPage({ quizId }) {
               <textarea
                 id="question-expl-input"
                 rows={2}
-                value={activeQuestion.explanation}
+                value={activeQuestion.explanation || ''}
                 onChange={(e) => updateQuestion({ explanation: e.target.value })}
                 placeholder="Интересный факт или объяснение правильного ответа…"
+                className="input-field w-full rounded-2xl px-4 py-2.5 resize-y"
+              />
+            </div>
+
+            {/* Host-only private notes */}
+            <div>
+              <label
+                htmlFor="question-notes-input"
+                className="flex items-center gap-1.5 text-xs text-[var(--accent-amber)] mb-2"
+              >
+                <StickyNote className="w-3.5 h-3.5" />
+                Заметка для ведущего (видна только на пульте, скрыта от игроков и ТВ)
+              </label>
+              <textarea
+                id="question-notes-input"
+                rows={2}
+                value={activeQuestion.hostNotes || ''}
+                onChange={(e) => updateQuestion({ hostNotes: e.target.value })}
+                placeholder="Шутка, подсказка голосом, контекст для ведущего…"
                 className="input-field w-full rounded-2xl px-4 py-2.5 resize-y"
               />
             </div>
@@ -908,6 +1153,85 @@ export default function EditorPage({ quizId }) {
       <footer className="max-w-6xl w-full mx-auto px-4 py-3 text-[11px] text-[var(--ink-subtle)]/70 flex items-center justify-end tabular-nums">
         <span>Квиз-студия {APP_VERSION}</span>
       </footer>
+
+      {/* Import Quiz Modal (JSON or Plain Text / Markdown) */}
+      {importOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Импорт квиза"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setImportOpen(false);
+          }}
+          style={{ backgroundColor: 'var(--scrim-bg)' }}
+          className="fixed inset-0 z-40 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="modal-card surface-panel rounded-3xl p-5 max-w-xl w-full space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-display text-base font-semibold">Импорт квиза</h3>
+                <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                  Вставьте JSON-файл или обычный список вопросов (правильный вариант отметьте * или +)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportOpen(false)}
+                className="p-1.5 rounded-lg text-[var(--ink-muted)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <input
+              ref={importFileRef}
+              type="file"
+              accept=".json,.txt,.md,application/json,text/plain"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (!f) return;
+                f.text().then((txt) => setImportText(txt));
+              }}
+            />
+
+            <button
+              type="button"
+              onClick={() => importFileRef.current?.click()}
+              className="btn-tactile btn-secondary w-full rounded-xl py-2.5 text-xs flex items-center justify-center gap-1.5"
+            >
+              <Upload className="w-4 h-4" /> Выбрать файл (.json / .txt / .md)
+            </button>
+
+            <textarea
+              rows={9}
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              placeholder={`# Название квиза\n\n1. Столица Японии?\n- Осака\n* Токио\n- Киото\nПояснение: Токио стал столицей в 1868 году.\n\n2. Столица Австралии?\nОтвет: Канберра | Canberra`}
+              className="input-field w-full rounded-2xl p-3 text-xs font-mono resize-y"
+            />
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setImportOpen(false)}
+                className="btn-tactile btn-secondary rounded-xl px-4 py-2 text-xs"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                disabled={importing || !importText.trim()}
+                onClick={handleImportSubmit}
+                className="btn-tactile btn-primary rounded-xl px-4 py-2 text-xs disabled:opacity-50"
+              >
+                {importing ? 'Импортируем…' : 'Импортировать квиз'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Smartphone Question Preview Modal (F26) */}
       {previewOpen && activeQuestion && (

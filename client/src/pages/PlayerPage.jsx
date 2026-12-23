@@ -12,7 +12,11 @@ import {
   AlertCircle,
   Volume2,
   VolumeX,
-  Zap
+  Zap,
+  ChevronUp,
+  ChevronDown,
+  Dices,
+  Flame
 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { getSocket } from '../lib/socket.js';
@@ -25,6 +29,21 @@ import { getSoundEnabled, setSoundEnabled, playSound } from '../lib/sound.js';
 
 const SESSION_KEY = 'kviz_player_session';
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+const REACTIONS = ['🔥', '👏', '😂', '🤯', '🎉', '❤️'];
+const FUN_TEAM_NAMES = [
+  'Ночные Совы',
+  'Турбо-Еноты',
+  'Квантовые Лисы',
+  'Космические Коты',
+  'Молния Ума',
+  'Секретный Ингредиент',
+  'Пингвины в Деле',
+  'Команда Мечты',
+  'Эйнштейны на Выезде',
+  'Бобры Доброты',
+  'Пятый Элемент',
+  'Атомные Белки'
+];
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
 
 function loadSession() {
@@ -73,7 +92,10 @@ export default function PlayerPage() {
   const [optimisticSingle, setOptimisticSingle] = useState(null);
   const [sendingAnswer, setSendingAnswer] = useState(false);
   const [multiDraft, setMultiDraft] = useState([]);
+  const [orderDraft, setOrderDraft] = useState([]);
+  const [wagerDraft, setWagerDraft] = useState(100);
   const [textDraft, setTextDraft] = useState('');
+  const [lastReactionSent, setLastReactionSent] = useState('');
 
   const lastQuestionIdRef = useRef(null);
   const prevPhaseKeyRef = useRef(null);
@@ -86,16 +108,31 @@ export default function PlayerPage() {
 
   // Sync draft state when question changes
   useEffect(() => {
-    const qId = gameState?.question?.id || null;
+    const q = gameState?.question;
+    const qId = q?.id || null;
     if (qId !== lastQuestionIdRef.current) {
       lastQuestionIdRef.current = qId;
       setOptimisticSingle(null);
       setSendingAnswer(false);
       setAnswerError('');
-      if (gameState?.question?.type === 'multiple') {
+      if (q?.type === 'multiple') {
         setMultiDraft(Array.isArray(gameState?.myAnswer?.value) ? gameState.myAnswer.value : []);
-      } else if (gameState?.question?.type === 'text') {
+      } else if (q?.type === 'order') {
+        setOrderDraft(
+          Array.isArray(gameState?.myAnswer?.value)
+            ? gameState.myAnswer.value
+            : Array.isArray(q.initialOrder)
+              ? [...q.initialOrder]
+              : (q.options || []).map((_, i) => i)
+        );
+      } else if (q?.type === 'text') {
         setTextDraft(typeof gameState?.myAnswer?.value === 'string' ? gameState.myAnswer.value : '');
+      }
+      if (q?.isWager) {
+        const currentScore = gameState?.me?.score || 0;
+        const maxStake = Math.max(Number(q.points) || 100, currentScore);
+        const saved = gameState?.myAnswer?.wager;
+        setWagerDraft(saved != null ? saved : Math.min(maxStake, Math.max(50, Math.round(maxStake / 2))));
       }
     }
   }, [gameState?.question?.id, gameState?.question?.type, gameState?.myAnswer?.value]);
@@ -344,7 +381,13 @@ export default function PlayerPage() {
       setAnswerError('Нет ответа от сервера — проверьте интернет и нажмите ещё раз');
     }, 3500);
 
-    socket.emit('player:answer', { code: gameState.code, playerId, value }, (res) => {
+    const payload = {
+      code: gameState.code,
+      playerId,
+      value,
+      ...(gameState.question?.isWager ? { wager: wagerDraft } : {})
+    };
+    socket.emit('player:answer', payload, (res) => {
       if (settled) return;
       settled = true;
       clearTimeout(timeoutId);
@@ -354,6 +397,32 @@ export default function PlayerPage() {
         setAnswerError(res?.error || 'Не удалось отправить ответ');
       }
     });
+  }
+
+  function sendReaction(emoji) {
+    const socket = getSocket();
+    socket.emit('player:reaction', { emoji }, (res) => {
+      if (res?.ok) {
+        setLastReactionSent(emoji);
+        playSound('reaction', 'player');
+        setTimeout(() => setLastReactionSent(''), 650);
+      }
+    });
+  }
+
+  function moveOrderItem(pos, dir) {
+    const target = pos + dir;
+    if (target < 0 || target >= orderDraft.length) return;
+    setOrderDraft((prev) => {
+      const next = [...prev];
+      [next[pos], next[target]] = [next[target], next[pos]];
+      return next;
+    });
+  }
+
+  function pickRandomTeamName() {
+    const pick = FUN_TEAM_NAMES[Math.floor(Math.random() * FUN_TEAM_NAMES.length)];
+    setNewTeamName(pick);
   }
 
   function toggleMultiOption(idx) {
@@ -536,7 +605,7 @@ export default function PlayerPage() {
                         })}
                       </div>
                     ) : (
-                      <div className="relative">
+                      <div className="flex items-center gap-2">
                         <input
                           type="text"
                           aria-label="Название новой команды"
@@ -545,9 +614,17 @@ export default function PlayerPage() {
                           value={newTeamName}
                           onChange={(e) => setNewTeamName(e.target.value)}
                           placeholder="Название новой команды"
-                          className="input-field w-full rounded-2xl px-4 py-3.5 pr-10"
+                          className="input-field flex-1 min-w-0 rounded-2xl px-4 py-3.5"
                         />
-                        <Plus className="w-4 h-4 text-[var(--ink-muted)] absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <button
+                          type="button"
+                          onClick={pickRandomTeamName}
+                          title="Придумать случайное название команды"
+                          aria-label="Случайное название команды"
+                          className="btn-tactile btn-secondary rounded-2xl px-3.5 py-3.5 shrink-0 flex items-center justify-center"
+                        >
+                          <Dices className="w-5 h-5 text-[var(--accent-amber)]" />
+                        </button>
                       </div>
                     )}
                   </div>
@@ -775,16 +852,41 @@ export default function PlayerPage() {
             )}
 
             <div className="surface-panel rounded-3xl p-5 space-y-3.5">
-              <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
-                <span>
-                  {question.type === 'single'
-                    ? 'Выберите один вариант'
-                    : question.type === 'multiple'
-                      ? 'Выберите все верные варианты'
-                      : 'Введите текстовый ответ'}
+              <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)] flex-wrap">
+                <span className="flex items-center gap-1.5 flex-wrap">
+                  <span>
+                    {question.type === 'single'
+                      ? 'Выберите один вариант'
+                      : question.type === 'multiple'
+                        ? 'Выберите все верные варианты'
+                        : question.type === 'boolean'
+                          ? 'Правда или Ложь?'
+                          : question.type === 'order'
+                            ? 'Расставьте в правильном порядке'
+                            : 'Введите текстовый ответ'}
+                  </span>
+                  {Number(question.multiplier) === 2 && (
+                    <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-amber)] font-semibold">
+                      ×2
+                    </span>
+                  )}
+                  {question.isWager && (
+                    <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 font-semibold">
+                      🎲 Ва-банк
+                    </span>
+                  )}
                 </span>
-                <span className="tabular-nums">
-                  {question.points} б.{settings.speedBonus ? ' + скорость' : ''}
+                <span className="tabular-nums flex items-center gap-1.5">
+                  {me?.streak >= 2 && (
+                    <span className="inline-flex items-center gap-0.5 text-amber-400 font-semibold">
+                      <Flame className="w-3.5 h-3.5" />
+                      {me.streak}
+                    </span>
+                  )}
+                  <span>
+                    {question.points * (Number(question.multiplier) === 2 ? 2 : 1)} б.
+                    {settings.speedBonus && !question.isWager ? ' + скорость' : ''}
+                  </span>
                 </span>
               </div>
 
@@ -803,9 +905,52 @@ export default function PlayerPage() {
               )}
             </div>
 
-            {/* Single choice */}
-            {question.type === 'single' && (
-              <div className="space-y-2.5">
+            {/* Wager / Ва-банк stake selector */}
+            {question.isWager && (
+              <div className="surface-panel rounded-2xl p-4 space-y-2.5 border border-rose-400/35">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-rose-300">🎲 Ваша ставка (риск-вопрос)</span>
+                  <span className="font-display tabular-nums text-sm text-[var(--accent-amber)]">
+                    {wagerDraft} б.
+                  </span>
+                </div>
+                {(() => {
+                  const maxStake = Math.max(Number(question.points) || 100, me?.score || 0);
+                  const presets = [
+                    { label: '0', val: 0 },
+                    { label: '25%', val: Math.round(maxStake * 0.25) },
+                    { label: '50%', val: Math.round(maxStake * 0.5) },
+                    { label: `Ва-банк (${maxStake})`, val: maxStake }
+                  ];
+                  return (
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {presets.map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          disabled={gameState.isPaused}
+                          onClick={() => setWagerDraft(p.val)}
+                          className={`btn-tactile rounded-xl py-2 px-1.5 text-xs font-medium border tabular-nums ${
+                            wagerDraft === p.val
+                              ? 'bg-rose-500/20 border-rose-400 text-rose-200'
+                              : 'bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--ink-muted)]'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
+                <p className="text-[11px] text-[var(--ink-muted)]">
+                  Верно: +{wagerDraft} б. · Ошибка: −{wagerDraft} б. (выберите ставку перед ответом)
+                </p>
+              </div>
+            )}
+
+            {/* Single choice & Boolean (Правда / Ложь) */}
+            {(question.type === 'single' || question.type === 'boolean') && (
+              <div className={question.type === 'boolean' ? 'grid grid-cols-2 gap-3' : 'space-y-2.5'}>
                 {question.options.map((opt, idx) => {
                   const selected = effectiveSingleChoice === idx;
                   const confirmed = myAnswer?.value === idx;
@@ -816,22 +961,34 @@ export default function PlayerPage() {
                       disabled={gameState.isPaused}
                       onClick={() => sendAnswer(idx)}
                       style={{ animationDelay: `${idx * 35}ms` }}
-                      className={`animate-stage-in btn-tactile option-card w-full min-h-[58px] rounded-2xl px-4 py-3.5 border text-left flex items-center gap-3.5 ${
+                      className={`animate-stage-in btn-tactile option-card w-full ${
+                        question.type === 'boolean'
+                          ? 'min-h-[92px] flex-col justify-center text-center'
+                          : 'min-h-[58px] text-left'
+                      } rounded-2xl px-4 py-3.5 border flex items-center gap-3.5 ${
                         selected
                           ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)] text-[var(--ink-primary)]'
                           : 'surface-panel text-[var(--ink-primary)]'
                       }`}
                     >
+                      {question.type !== 'boolean' && (
+                        <span
+                          className={`font-display text-xs w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                            selected
+                              ? 'bg-[var(--accent-amber)] text-[var(--accent-amber-ink)]'
+                              : 'bg-[var(--bg-elevated)] text-[var(--ink-muted)]'
+                          }`}
+                        >
+                          {LETTERS[idx] || idx + 1}
+                        </span>
+                      )}
                       <span
-                        className={`font-display text-xs w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                          selected
-                            ? 'bg-[var(--accent-amber)] text-[var(--accent-amber-ink)]'
-                            : 'bg-[var(--bg-elevated)] text-[var(--ink-muted)]'
-                        }`}
+                        className={`${
+                          question.type === 'boolean' ? 'font-display text-lg' : 'text-base flex-1'
+                        } leading-snug`}
                       >
-                        {LETTERS[idx] || idx + 1}
+                        {opt}
                       </span>
-                      <span className="text-base leading-snug flex-1">{opt}</span>
                       {selected && (
                         <Check
                           className={`w-5 h-5 text-[var(--accent-amber)] shrink-0 ${
@@ -843,10 +1000,70 @@ export default function PlayerPage() {
                   );
                 })}
                 {(myAnswer || sendingAnswer) && (
-                  <p role="status" className="text-xs text-center text-[var(--ink-muted)] pt-1">
+                  <p
+                    role="status"
+                    className={`${
+                      question.type === 'boolean' ? 'col-span-2' : ''
+                    } text-xs text-center text-[var(--ink-muted)] pt-1`}
+                  >
                     {sendingAnswer && optimisticSingle !== myAnswer?.value
                       ? 'Отправляем ответ…'
                       : 'Ответ принят. Можно изменить до окончания таймера.'}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Order / Sorting question */}
+            {question.type === 'order' && (
+              <div className="space-y-3">
+                <div className="space-y-2">
+                  {orderDraft.map((optIdx, pos) => (
+                    <div
+                      key={optIdx}
+                      className="surface-panel rounded-2xl px-3.5 py-3 flex items-center gap-3"
+                    >
+                      <span className="font-display tabular-nums text-xs w-7 h-7 rounded-lg bg-[var(--accent-surface)] text-[var(--accent-amber)] flex items-center justify-center shrink-0">
+                        {pos + 1}
+                      </span>
+                      <span className="text-sm font-medium flex-1 leading-snug">
+                        {question.options[optIdx]}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={gameState.isPaused || pos === 0}
+                          onClick={() => moveOrderItem(pos, -1)}
+                          aria-label="Поднять выше"
+                          className="btn-tactile btn-secondary rounded-xl p-2 disabled:opacity-30"
+                        >
+                          <ChevronUp className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={gameState.isPaused || pos === orderDraft.length - 1}
+                          onClick={() => moveOrderItem(pos, 1)}
+                          aria-label="Опустить ниже"
+                          className="btn-tactile btn-secondary rounded-xl p-2 disabled:opacity-30"
+                        >
+                          <ChevronDown className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={gameState.isPaused || sendingAnswer}
+                  onClick={() => sendAnswer(orderDraft)}
+                  className="btn-tactile btn-primary w-full rounded-2xl py-3.5 text-sm min-h-[48px] flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <Check className="w-4 h-4" />
+                  {myAnswer ? 'Обновить порядок' : 'Подтвердить порядок'}
+                </button>
+                {myAnswer && (
+                  <p role="status" className="text-xs text-center text-[var(--ink-muted)]">
+                    Порядок сохранён. Можно изменить до окончания таймера.
                   </p>
                 )}
               </div>
@@ -1002,10 +1219,16 @@ export default function PlayerPage() {
                     </div>
                     <div className="text-xs text-[var(--ink-muted)] mt-0.5 tabular-nums">
                       {myAnswer.isCorrect
-                        ? myAnswer.speedPoints > 0
-                          ? `+${myAnswer.pointsEarned} б. (${myAnswer.basePoints} + ${myAnswer.speedPoints} за скорость)`
-                          : `+${myAnswer.pointsEarned} баллов`
-                        : '0 баллов за этот вопрос'}
+                        ? `+${myAnswer.pointsEarned} б.${
+                            myAnswer.speedPoints > 0 || myAnswer.streakPoints > 0
+                              ? ` (база ${myAnswer.basePoints}${
+                                  myAnswer.speedPoints > 0 ? ` + ${myAnswer.speedPoints} скорость` : ''
+                                }${myAnswer.streakPoints > 0 ? ` + ${myAnswer.streakPoints} серия 🔥` : ''})`
+                              : ''
+                          }`
+                        : myAnswer.pointsEarned < 0
+                          ? `${myAnswer.pointsEarned} б. (ставка не сыграла)`
+                          : '0 баллов за этот вопрос'}
                     </div>
                   </div>
                 </div>
@@ -1028,12 +1251,29 @@ export default function PlayerPage() {
             <div className="surface-panel rounded-3xl p-5 space-y-4">
               <div className="text-base font-medium leading-snug">{question.text}</div>
 
-              {question.type !== 'text' ? (
+              {question.type === 'order' ? (
+                <div className="space-y-2">
+                  <div className="text-xs text-[var(--signal-correct)] font-medium">
+                    Правильный порядок:
+                  </div>
+                  {(question.correct || question.options.map((_, i) => i)).map((optIdx, pos) => (
+                    <div
+                      key={`${optIdx}-${pos}`}
+                      className="rounded-2xl px-4 py-2.5 bg-[var(--signal-correct-bg)] border border-[var(--signal-correct)] flex items-center gap-3"
+                    >
+                      <span className="font-display text-xs text-[var(--signal-correct)] w-5">
+                        {pos + 1}.
+                      </span>
+                      <span className="text-sm">{question.options[optIdx]}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : question.type !== 'text' ? (
                 <div className="space-y-2">
                   {question.options.map((opt, idx) => {
                     const isRight = (question.correct || []).includes(idx);
                     const picked =
-                      question.type === 'single'
+                      question.type === 'single' || question.type === 'boolean'
                         ? myAnswer?.value === idx
                         : Array.isArray(myAnswer?.value) && myAnswer.value.includes(idx);
                     const count = gameState.optionCounts?.[idx] ?? 0;
@@ -1145,6 +1385,32 @@ export default function PlayerPage() {
           </div>
         )}
       </main>
+
+      {/* Live Reactions Bar on non-question screens */}
+      {phase !== 'QUESTION' && (
+        <div className="max-w-lg w-full mx-auto px-4 pb-2">
+          <div className="surface-panel rounded-2xl px-3 py-2 flex items-center justify-between gap-1">
+            <span className="text-[11px] text-[var(--ink-muted)] pl-1 hidden xs:inline">
+              Реакции на ТВ:
+            </span>
+            <div className="flex items-center justify-around flex-1 gap-1">
+              {REACTIONS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => sendReaction(emoji)}
+                  aria-label={`Отправить реакцию ${emoji}`}
+                  className={`btn-tactile text-xl w-10 h-10 rounded-xl flex items-center justify-center hover:bg-[var(--bg-elevated)] ${
+                    lastReactionSent === emoji ? 'scale-125 bg-[var(--accent-soft)]' : ''
+                  }`}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       <footer className="px-4 py-2.5 text-center text-[11px] text-[var(--ink-subtle)]/65 tabular-nums">
         Квиз-студия {APP_VERSION}

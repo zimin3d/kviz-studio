@@ -10,7 +10,11 @@ import {
   Trophy,
   Sparkles,
   AlertCircle,
-  QrCode
+  QrCode,
+  Zap,
+  Flame,
+  ArrowUp,
+  ArrowDown
 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { getSocket } from '../lib/socket.js';
@@ -18,7 +22,21 @@ import { navigate } from '../App.jsx';
 import { applyTheme, getSavedTheme } from '../lib/themes.js';
 import { ThemeSelect } from '../components/ThemePicker.jsx';
 import { CountdownBadge, CountdownProgressBar } from '../components/CountdownWidgets.jsx';
-import { getSoundEnabled, setSoundEnabled, unlockAudio, playSound } from '../lib/sound.js';
+import {
+  getSoundEnabled,
+  setSoundEnabled,
+  unlockAudio,
+  playSound,
+  setMusicMode
+} from '../lib/sound.js';
+
+const TV_CONFETTI = Array.from({ length: 36 }, (_, i) => ({
+  id: i,
+  left: `${(i * 29) % 100}%`,
+  delay: `${(i % 9) * 0.16}s`,
+  duration: `${2.8 + (i % 5) * 0.45}s`,
+  color: ['#F2A93B', '#34C77B', '#4EA8DE', '#F472B6', '#B794F4', '#E07A5F'][i % 6]
+}));
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
@@ -38,6 +56,8 @@ export default function ScreenPage() {
   const [controlsIdle, setControlsIdle] = useState(false);
   const [connected, setConnected] = useState(true);
   const [localTheme, setLocalTheme] = useState(getSavedTheme);
+  const [reactions, setReactions] = useState([]);
+  const [podiumStage, setPodiumStage] = useState(3);
 
   const prevPhaseRef = useRef(null);
   const prevPlayerCountRef = useRef(0);
@@ -111,13 +131,28 @@ export default function ScreenPage() {
 
     const onDisconnect = () => setConnected(false);
 
+    const onReaction = (item) => {
+      if (!item?.emoji) return;
+      const entry = {
+        ...item,
+        leftPct: 12 + Math.floor(Math.random() * 76)
+      };
+      setReactions((prev) => [...prev.slice(-18), entry]);
+      playSound('reaction', 'screen');
+      setTimeout(() => {
+        setReactions((prev) => prev.filter((r) => r.id !== entry.id));
+      }, 2600);
+    };
+
     socket.on('screen:state', onState);
+    socket.on('screen:reaction', onReaction);
     socket.on('room:closed', onClosed);
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
 
     return () => {
       socket.off('screen:state', onState);
+      socket.off('screen:reaction', onReaction);
       socket.off('room:closed', onClosed);
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
@@ -174,15 +209,48 @@ export default function ScreenPage() {
     } else if (screenState.phase === 'LEADERBOARD') {
       playSound('leaderboard', 'screen');
     } else if (screenState.phase === 'FINISHED') {
-      playSound('podiumStep', 'screen');
-      const t1 = setTimeout(() => playSound('podiumStep', 'screen'), 340);
-      const t2 = setTimeout(() => playSound('fanfare', 'screen'), 680);
+      setPodiumStage(0);
+      const t0 = setTimeout(() => {
+        setPodiumStage(1);
+        playSound('podiumStep', 'screen');
+      }, 260);
+      const t1 = setTimeout(() => {
+        setPodiumStage(2);
+        playSound('podiumStep', 'screen');
+      }, 1150);
+      const t2 = setTimeout(() => {
+        setPodiumStage(3);
+        playSound('fanfare', 'screen');
+      }, 2100);
       return () => {
+        clearTimeout(t0);
         clearTimeout(t1);
         clearTimeout(t2);
       };
     }
   }, [screenState?.phase, screenState?.questionIndex]);
+
+  // Ambient background music synced with host toggle & screen sound
+  useEffect(() => {
+    const musicOn = Boolean(screenState?.settings?.music) && soundEnabled;
+    const hasMedia = Boolean(screenState?.question?.mediaUrl);
+    if (!musicOn || hasMedia) {
+      setMusicMode('off');
+    } else if (screenState?.phase === 'LOBBY') {
+      setMusicMode('lobby');
+    } else if (screenState?.phase === 'QUESTION' && !screenState?.isPaused) {
+      setMusicMode('thinking');
+    } else {
+      setMusicMode('off');
+    }
+    return () => setMusicMode('off');
+  }, [
+    screenState?.settings?.music,
+    screenState?.phase,
+    screenState?.isPaused,
+    screenState?.question?.mediaUrl,
+    soundEnabled
+  ]);
 
   function joinScreen(codeToJoin, fromUserSubmit = false) {
     const clean = String(codeToJoin || codeInput).trim();
@@ -612,17 +680,31 @@ export default function ScreenPage() {
           <div className="space-y-5 xl:space-y-6 animate-stage-in">
             {/* Top metrics strip */}
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 flex-wrap">
                 <span className="px-4 py-2 rounded-2xl surface-panel text-base xl:text-lg font-medium">
                   {question.type === 'single'
                     ? 'Один верный вариант'
                     : question.type === 'multiple'
                       ? 'Несколько верных вариантов'
-                      : 'Текстовый ответ'}
+                      : question.type === 'boolean'
+                        ? 'Блиц: Правда или Ложь'
+                        : question.type === 'order'
+                          ? 'Расставьте по порядку'
+                          : 'Текстовый ответ'}
                 </span>
                 <span className="px-4 py-2 rounded-2xl surface-panel font-display tabular-nums text-base xl:text-lg text-[var(--accent-amber)]">
-                  {question.points} баллов
+                  {question.points * (Number(question.multiplier) === 2 ? 2 : 1)} баллов
                 </span>
+                {Number(question.multiplier) === 2 && (
+                  <span className="px-3.5 py-2 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent-amber)] font-display text-sm xl:text-base text-[var(--accent-amber)]">
+                    ×2 БОНУС
+                  </span>
+                )}
+                {question.isWager && (
+                  <span className="px-3.5 py-2 rounded-2xl bg-rose-500/15 border border-rose-400/60 font-display text-sm xl:text-base text-rose-300">
+                    🎲 ВА-БАНК
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-4">
@@ -670,10 +752,68 @@ export default function ScreenPage() {
                   />
                 </div>
               )}
+
+              {question.mediaUrl && (
+                <div className="lg:col-span-12 pt-2">
+                  {question.mediaType === 'video' ? (
+                    <video
+                      key={question.id}
+                      src={question.mediaUrl}
+                      autoPlay
+                      muted={!soundEnabled}
+                      controls
+                      className="max-h-[34vh] mx-auto rounded-2xl border border-[var(--border-hairline)] bg-black"
+                    />
+                  ) : (
+                    <div className="rounded-2xl bg-[var(--bg-stage)] border border-[var(--border-hairline)] px-5 py-3 flex items-center justify-center gap-4">
+                      <span className="text-sm font-medium text-[var(--accent-amber)]">
+                        🎵 Аудиовопрос
+                      </span>
+                      <audio
+                        key={question.id}
+                        src={question.mediaUrl}
+                        autoPlay
+                        muted={!soundEnabled}
+                        controls
+                        className="w-full max-w-lg"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* Options Grid (Single / Multiple) */}
-            {question.type !== 'text' ? (
+            {/* Options Grid (Single / Multiple / Boolean / Order) */}
+            {question.type === 'order' ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 xl:gap-5">
+                {(phase === 'REVIEW'
+                  ? question.correct || question.options.map((_, i) => i)
+                  : question.initialOrder || question.options.map((_, i) => i)
+                ).map((optIdx, pos) => (
+                  <div
+                    key={`${optIdx}-${pos}`}
+                    className={`rounded-3xl p-5 xl:p-6 border-2 flex items-center gap-4 ${
+                      phase === 'REVIEW'
+                        ? 'bg-[var(--signal-correct-bg)] border-[var(--signal-correct)]'
+                        : 'surface-panel border-[var(--border-hairline)]'
+                    }`}
+                  >
+                    <span
+                      className={`font-display text-lg xl:text-xl w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                        phase === 'REVIEW'
+                          ? 'bg-[var(--signal-correct)] text-[var(--signal-correct-ink)]'
+                          : 'bg-[var(--bg-elevated)] text-[var(--accent-amber)]'
+                      }`}
+                    >
+                      {phase === 'REVIEW' ? pos + 1 : '•'}
+                    </span>
+                    <span className="text-xl xl:text-2xl font-medium">
+                      {question.options[optIdx]}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : question.type !== 'text' ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 xl:gap-5">
                 {question.options.map((opt, idx) => {
                   const isReveal = phase === 'REVIEW';
@@ -770,6 +910,20 @@ export default function ScreenPage() {
               </div>
             )}
 
+            {/* Fastest correct player callout during REVIEW */}
+            {phase === 'REVIEW' && stats?.fastestCorrect && (
+              <div className="rounded-3xl bg-emerald-500/12 border border-emerald-400/40 px-6 py-3.5 text-lg xl:text-xl text-emerald-300 flex items-center justify-center gap-3">
+                <Zap className="w-6 h-6 shrink-0" />
+                <span>
+                  Быстрее всех ответил(а): <strong>{stats.fastestCorrect.playerName}</strong>
+                  {stats.fastestCorrect.teamName ? ` (${stats.fastestCorrect.teamName})` : ''} —{' '}
+                  <span className="font-display tabular-nums">
+                    {(stats.fastestCorrect.elapsedMs / 1000).toFixed(1)} с
+                  </span>
+                </span>
+              </div>
+            )}
+
             {/* Explanation banner during REVIEW */}
             {phase === 'REVIEW' && question.explanation && (
               <div className="rounded-3xl bg-[var(--accent-surface)] border border-[var(--accent-amber)]/50 px-6 py-4 text-lg xl:text-xl text-[var(--ink-primary)] leading-relaxed">
@@ -802,72 +956,92 @@ export default function ScreenPage() {
               </p>
             </div>
 
-            {/* Grand TV Podium on FINISHED — natural DOM order [#1, #2, #3] + staggered #3 -> #2 -> #1 rise */}
+            {/* Grand TV Podium on FINISHED — staged #3 -> #2 -> #1 reveal + confetti */}
             {phase === 'FINISHED' && top3.length > 0 && (
-              <div className={`grid ${podiumGridCols} gap-5 items-end mx-auto w-full pt-1`}>
-                {top3.map((entry) => {
-                  const isFirst = entry.rank === 1;
-                  const isSecond = entry.rank === 2;
-                  const orderClass =
-                    top3.length >= 3
-                      ? isFirst
-                        ? 'md:order-2'
-                        : isSecond
-                          ? 'md:order-1'
-                          : 'md:order-3'
-                      : '';
-                  const heightClass = isFirst
-                    ? 'md:min-h-[224px]'
-                    : isSecond
-                      ? 'md:min-h-[186px]'
-                      : 'md:min-h-[164px]';
-                  const delayMs = isFirst ? 680 : isSecond ? 340 : 60;
-
-                  return (
-                    <div
-                      key={entry.id}
-                      style={{
-                        animationDelay: `${delayMs}ms`,
-                        borderColor: isFirst
-                          ? 'var(--accent-amber)'
+              <div className="relative">
+                {podiumStage >= 3 && (
+                  <div className="confetti-layer" aria-hidden="true">
+                    {TV_CONFETTI.map((c) => (
+                      <span
+                        key={c.id}
+                        className="confetti-piece"
+                        style={{
+                          left: c.left,
+                          backgroundColor: c.color,
+                          animationDelay: c.delay,
+                          animationDuration: c.duration
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+                <div className={`grid ${podiumGridCols} gap-5 items-end mx-auto w-full pt-1 relative z-10`}>
+                  {top3.map((entry) => {
+                    const isFirst = entry.rank === 1;
+                    const isSecond = entry.rank === 2;
+                    const minStage = isFirst ? 3 : isSecond ? 2 : 1;
+                    const visible = podiumStage >= minStage;
+                    const orderClass =
+                      top3.length >= 3
+                        ? isFirst
+                          ? 'md:order-2'
                           : isSecond
-                            ? 'var(--podium-2-border)'
-                            : 'var(--podium-3-border)',
-                        backgroundColor: isFirst
-                          ? 'var(--accent-surface)'
-                          : isSecond
-                            ? 'var(--podium-2-bg)'
-                            : 'var(--podium-3-bg)'
-                      }}
-                      className={`animate-podium-rise ${orderClass} rounded-3xl border-2 p-6 flex flex-col justify-between text-center shadow-xl ${heightClass}`}
-                    >
-                      <div className="flex flex-col items-center gap-1.5">
-                        {isFirst && <Trophy className="w-9 h-9 text-[var(--accent-amber)]" />}
-                        <span
-                          className={`font-display tabular-nums text-2xl ${
-                            isFirst ? 'text-[var(--accent-amber)]' : 'text-[var(--ink-muted)]'
-                          }`}
-                        >
-                          #{entry.rank}
-                        </span>
-                      </div>
+                            ? 'md:order-1'
+                            : 'md:order-3'
+                        : '';
+                    const heightClass = isFirst
+                      ? 'md:min-h-[224px]'
+                      : isSecond
+                        ? 'md:min-h-[186px]'
+                        : 'md:min-h-[164px]';
 
-                      <div className="mt-3 space-y-1.5">
-                        <div className="text-xl xl:text-2xl font-semibold leading-tight break-words">
-                          {entry.name}
+                    return (
+                      <div
+                        key={entry.id}
+                        style={{
+                          borderColor: isFirst
+                            ? 'var(--accent-amber)'
+                            : isSecond
+                              ? 'var(--podium-2-border)'
+                              : 'var(--podium-3-border)',
+                          backgroundColor: isFirst
+                            ? 'var(--accent-surface)'
+                            : isSecond
+                              ? 'var(--podium-2-bg)'
+                              : 'var(--podium-3-bg)'
+                        }}
+                        className={`${orderClass} rounded-3xl border-2 p-6 flex flex-col justify-between text-center shadow-xl transition-all duration-700 ${heightClass} ${
+                          visible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-10 scale-95'
+                        }`}
+                      >
+                        <div className="flex flex-col items-center gap-1.5">
+                          {isFirst && <Trophy className="w-9 h-9 text-[var(--accent-amber)]" />}
+                          <span
+                            className={`font-display tabular-nums text-2xl ${
+                              isFirst ? 'text-[var(--accent-amber)]' : 'text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            #{entry.rank}
+                          </span>
                         </div>
-                        {isTeamMode && entry.members?.length > 0 && (
-                          <div className="text-sm xl:text-base text-[var(--ink-muted)] line-clamp-2">
-                            {entry.members.map((m) => m.name).join(', ')}
+
+                        <div className="mt-3 space-y-1.5">
+                          <div className="text-xl xl:text-2xl font-semibold leading-tight break-words">
+                            {entry.name}
                           </div>
-                        )}
-                        <div className="font-display tabular-nums text-2xl xl:text-3xl text-[var(--accent-amber)] pt-1">
-                          {entry.score}
+                          {isTeamMode && entry.members?.length > 0 && (
+                            <div className="text-sm xl:text-base text-[var(--ink-muted)] line-clamp-2">
+                              {entry.members.map((m) => m.name).join(', ')}
+                            </div>
+                          )}
+                          <div className="font-display tabular-nums text-2xl xl:text-3xl text-[var(--accent-amber)] pt-1">
+                            {entry.score}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             )}
 
@@ -900,8 +1074,25 @@ export default function ScreenPage() {
                       )}
 
                       <div className="min-w-0">
-                        <div className="text-lg xl:text-xl font-semibold truncate">
-                          {entry.name}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-lg xl:text-xl font-semibold truncate">
+                            {entry.name}
+                          </span>
+                          {phase !== 'FINISHED' && entry.rankDelta > 0 && (
+                            <span className="inline-flex items-center gap-0.5 text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 tabular-nums">
+                              <ArrowUp className="w-3.5 h-3.5" />+{entry.rankDelta}
+                            </span>
+                          )}
+                          {phase !== 'FINISHED' && entry.rankDelta < 0 && (
+                            <span className="inline-flex items-center gap-0.5 text-xs font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-400 tabular-nums">
+                              <ArrowDown className="w-3.5 h-3.5" />{entry.rankDelta}
+                            </span>
+                          )}
+                          {entry.streak >= 2 && (
+                            <span className="inline-flex items-center gap-0.5 text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 tabular-nums">
+                              <Flame className="w-3.5 h-3.5" />{entry.streak}
+                            </span>
+                          )}
                         </div>
                         {isTeamMode && entry.members?.length > 0 && (
                           <div className="text-sm text-[var(--ink-muted)] truncate">
@@ -931,6 +1122,27 @@ export default function ScreenPage() {
           </div>
         )}
       </main>
+
+      {/* Floating Live Emoji Reactions Layer */}
+      {reactions.length > 0 && (
+        <div
+          className="fixed inset-x-0 bottom-14 pointer-events-none z-40 overflow-hidden h-72"
+          aria-hidden="true"
+        >
+          {reactions.map((r) => (
+            <div
+              key={r.id}
+              style={{ left: `${r.leftPct}%` }}
+              className="animate-reaction-rise absolute bottom-0 flex flex-col items-center gap-1"
+            >
+              <span className="text-4xl xl:text-5xl drop-shadow-lg">{r.emoji}</span>
+              <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-black/60 text-white whitespace-nowrap">
+                {r.playerName}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       <footer className="px-6 xl:px-10 py-2.5 text-xs text-[var(--ink-subtle)]/75 flex items-center justify-between tabular-nums">
         <span>Квиз-студия {APP_VERSION}</span>

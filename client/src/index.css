@@ -428,10 +428,70 @@
   animation: podium-rise 320ms var(--ease-out-strong) both;
 }
 
+@keyframes confetti-fall {
+  0% {
+    transform: translateY(-20px) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(260px) rotate(520deg);
+    opacity: 0;
+  }
+}
+
+.confetti-layer {
+  position: absolute;
+  inset: -12px 0 0 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 20;
+}
+
+.confetti-piece {
+  position: absolute;
+  top: 0;
+  width: 8px;
+  height: 14px;
+  border-radius: 2px;
+  animation-name: confetti-fall;
+  animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  animation-iteration-count: 2;
+  animation-fill-mode: both;
+}
+
+@keyframes reaction-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.75);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0) scale(1.08);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-220px) scale(0.95);
+  }
+}
+
+.animate-reaction-rise {
+  animation: reaction-rise 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-stage-in,
   .animate-podium-rise {
     animation: stage-fade 150ms ease both;
+  }
+  .confetti-layer,
+  .animate-reaction-rise {
+    display: none;
   }
   .btn-tactile {
     transition: background-color 120ms ease, border-color 120ms ease;

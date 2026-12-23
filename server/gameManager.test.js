@@ -45,7 +45,7 @@ const SAMPLE_QUIZ = {
 
 test('GameManager: team scoring, anti-spoiler during QUESTION, secretToken guard, and batch override', () => {
   const io = createMockIo();
-  const gm = new GameManager(io);
+  const gm = new GameManager(io, { persist: false });
 
   const room = gm.createRoom(SAMPLE_QUIZ, {
     mode: 'team',
@@ -137,7 +137,7 @@ test('GameManager: team scoring, anti-spoiler during QUESTION, secretToken guard
 
 test('GameManager: leavePlayer removes player cleanly in LOBBY', () => {
   const io = createMockIo();
-  const gm = new GameManager(io);
+  const gm = new GameManager(io, { persist: false });
   const room = gm.createRoom(SAMPLE_QUIZ, { mode: 'team' });
 
   const { player } = gm.joinPlayer(room.code, {
@@ -151,4 +151,101 @@ test('GameManager: leavePlayer removes player cleanly in LOBBY', () => {
   gm.leavePlayer(room.code, player.id);
   assert.equal(room.players.size, 0);
   assert.equal(room.teams.size, 0);
+});
+
+test('GameManager v2: boolean, order, multiplier x2, streakBonus, wager, extendTimer, rankDelta, reactions & persistence', () => {
+  const io = createMockIo();
+  const gm = new GameManager(io, { persist: true });
+
+  const quiz = {
+    id: 'quiz-v2-test',
+    title: 'v2 тест',
+    questions: [
+      {
+        id: 'qb',
+        type: 'boolean',
+        text: 'Земля круглая?',
+        options: ['Правда', 'Ложь'],
+        correct: [0],
+        timeLimit: 30,
+        points: 100,
+        multiplier: 1
+      },
+      {
+        id: 'qo',
+        type: 'order',
+        text: 'Расставьте числа по возрастанию',
+        options: ['1', '2', '3'],
+        correct: [0, 1, 2],
+        timeLimit: 45,
+        points: 100,
+        multiplier: 2
+      },
+      {
+        id: 'qw',
+        type: 'single',
+        text: 'Финал ва-банк!',
+        options: ['A', 'B'],
+        correct: [1],
+        timeLimit: 30,
+        points: 100,
+        isWager: true
+      }
+    ]
+  };
+
+  const room = gm.createRoom(quiz, { mode: 'solo', streakBonus: true });
+  const { player: a } = gm.joinPlayer(room.code, { name: 'Аня', socketId: 'sa' });
+  const { player: b } = gm.joinPlayer(room.code, { name: 'Боря', socketId: 'sb' });
+
+  // Q1: boolean
+  gm.startGame(room.code);
+  const initialLimit = room.timeLimitMs;
+  gm.extendTimer(room.code, 15);
+  assert.equal(room.timeLimitMs, initialLimit + 15000);
+
+  gm.submitAnswer(room.code, a.id, 0); // correct: +100
+  gm.submitAnswer(room.code, b.id, 1); // wrong: 0
+  gm.enterReview(room.code);
+
+  const statsQ1 = gm.buildScreenState(room).stats;
+  assert.equal(statsQ1.fastestCorrect.playerId, a.id);
+
+  // Q2: order + x2 + streakBonus
+  gm.nextQuestion(room.code);
+  const screenQ2 = gm.buildScreenState(room);
+  assert.equal(screenQ2.question.initialOrder.length, 3);
+  gm.submitAnswer(room.code, a.id, [0, 1, 2]); // base 200 + streak(1)->20 = 220 -> total 320
+  gm.submitAnswer(room.code, b.id, [0, 2, 1]); // wrong -> total 0
+  gm.enterReview(room.code);
+
+  const aAfterQ2 = gm.buildPlayerState(room, a.id);
+  assert.equal(aAfterQ2.me.score, 320);
+  assert.equal(aAfterQ2.me.streak, 2);
+
+  // Q3: wager (all-in!)
+  gm.nextQuestion(room.code);
+  gm.submitAnswer(room.code, a.id, 0, 200); // wrong: -200 -> 120
+  gm.submitAnswer(room.code, b.id, 1, 100); // right: +100 -> 100
+  gm.enterReview(room.code);
+
+  const board = gm.buildLeaderboard(room);
+  assert.equal(board.players.find((p) => p.id === a.id).score, 120);
+  assert.equal(board.players.find((p) => p.id === b.id).score, 100);
+
+  // Reactions
+  assert.equal(gm.sendReaction(room.code, a.id, '🔥'), true);
+  assert.equal(gm.sendReaction(room.code, a.id, '🔥'), false); // cooldown
+  assert.equal(gm.sendReaction(room.code, a.id, 'invalid'), false);
+
+  // SQLite persistence restore check
+  const gm2 = new GameManager(createMockIo(), { persist: true });
+  const restored = gm2.getRoom(room.code);
+  assert.ok(restored);
+  assert.equal(restored.players.size, 2);
+  assert.equal(restored.quiz.id, 'quiz-v2-test');
+
+  // Cleanup test room from SQLite
+  gm.deleteRoom(room.code);
+  gm2.clearTimer(restored);
 });

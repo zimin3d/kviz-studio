@@ -5,6 +5,12 @@ let masterFilter = null;
 let unlockBound = false;
 let lastJoinSoundAt = 0;
 
+// Procedural background music state
+let musicMode = 'off'; // 'off' | 'lobby' | 'thinking'
+let musicTimer = null;
+let musicStep = 0;
+let musicVolume = 0.35;
+
 const DEFAULT_ENABLED = {
   screen: true,
   player: true,
@@ -174,10 +180,86 @@ export function playSound(cue, surface = 'screen') {
         scheduleNote(ctx, { freq: 523.25, start: 0.38, duration: 0.58, gain: 0.065, type: 'sine' });
         break;
 
+      case 'reaction':
+        scheduleNote(ctx, { freq: 660, endFreq: 990, duration: 0.045, gain: 0.032, type: 'sine' });
+        break;
+
       default:
         break;
     }
   } catch {
     // Ignore browser audio errors before first user interaction
   }
+}
+
+const LOBBY_CHORDS = [
+  [220.0, 261.63, 329.63, 392.0], // Am7
+  [174.61, 220.0, 261.63, 329.63], // Fmaj7
+  [196.0, 246.94, 293.66, 392.0], // G6
+  [164.81, 196.0, 246.94, 329.63] // Em7
+];
+
+const THINKING_ARP = [220.0, 261.63, 329.63, 293.66, 220.0, 329.63, 392.0, 329.63];
+
+function tickBackgroundMusic() {
+  if (musicMode === 'off') return;
+  const ctx = ensureAudioGraph();
+  if (!ctx || ctx.state !== 'running') return;
+
+  try {
+    const vol = Math.max(0.05, Math.min(1, musicVolume));
+    if (musicMode === 'lobby') {
+      const chord = LOBBY_CHORDS[musicStep % LOBBY_CHORDS.length];
+      chord.forEach((freq, idx) => {
+        scheduleNote(ctx, {
+          freq,
+          start: idx * 0.09,
+          duration: 1.55,
+          gain: 0.022 * vol,
+          type: idx === 0 ? 'sine' : 'triangle'
+        });
+      });
+    } else if (musicMode === 'thinking') {
+      const freq = THINKING_ARP[musicStep % THINKING_ARP.length];
+      scheduleNote(ctx, {
+        freq,
+        start: 0,
+        duration: 0.34,
+        gain: 0.028 * vol,
+        type: 'sine'
+      });
+      if (musicStep % 4 === 0) {
+        scheduleNote(ctx, {
+          freq: freq / 2,
+          start: 0,
+          duration: 0.72,
+          gain: 0.026 * vol,
+          type: 'triangle'
+        });
+      }
+    }
+    musicStep += 1;
+  } catch {
+    // Non-fatal
+  }
+}
+
+export function setMusicVolume(v) {
+  musicVolume = Math.max(0.05, Math.min(1, Number(v) || 0.35));
+}
+
+export function setMusicMode(mode) {
+  const next = mode === 'lobby' || mode === 'thinking' ? mode : 'off';
+  if (next === musicMode && (next === 'off' || musicTimer)) return;
+  musicMode = next;
+  if (musicTimer) {
+    clearInterval(musicTimer);
+    musicTimer = null;
+  }
+  if (musicMode === 'off') return;
+  musicStep = 0;
+  ensureAudioGraph();
+  tickBackgroundMusic();
+  const intervalMs = musicMode === 'lobby' ? 1800 : 480;
+  musicTimer = setInterval(tickBackgroundMusic, intervalMs);
 }
