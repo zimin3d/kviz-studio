@@ -25,6 +25,7 @@ import { getSoundEnabled, setSoundEnabled, playSound } from '../lib/sound.js';
 
 const SESSION_KEY = 'kviz_player_session';
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
 
 function loadSession() {
   try {
@@ -1144,6 +1145,10 @@ export default function PlayerPage() {
           </div>
         )}
       </main>
+
+      <footer className="px-4 py-2.5 text-center text-[11px] text-[var(--ink-subtle)]/65 tabular-nums">
+        Квиз-студия {APP_VERSION}
+      </footer>
 
       <ConfirmDialog
         open={confirmLeaveOpen}

@@ -21,6 +21,7 @@ import { CountdownBadge, CountdownProgressBar } from '../components/CountdownWid
 import { getSoundEnabled, setSoundEnabled, unlockAudio, playSound } from '../lib/sound.js';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
 
 export default function ScreenPage() {
   const [codeInput, setCodeInput] = useState('');
@@ -931,9 +932,9 @@ export default function ScreenPage() {
         )}
       </main>
 
-      <footer className="px-6 xl:px-10 py-2.5 text-sm text-[var(--ink-subtle)] flex items-center justify-between">
-        <span>Квиз-студия</span>
-        <span className="tabular-nums">
+      <footer className="px-6 xl:px-10 py-2.5 text-xs text-[var(--ink-subtle)]/75 flex items-center justify-between tabular-nums">
+        <span>Квиз-студия {APP_VERSION}</span>
+        <span>
           {hostDisplay} · Комната {code}
         </span>
       </footer>

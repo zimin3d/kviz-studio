@@ -22,6 +22,7 @@ import { ThemeSelect } from '../components/ThemePicker.jsx';
 import { applyTheme, getSavedTheme } from '../lib/themes.js';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
 
 function createEmptyQuestion(type = 'single') {
   return {
@@ -903,6 +904,10 @@ export default function EditorPage({ quizId }) {
           </section>
         )}
       </main>
+
+      <footer className="max-w-6xl w-full mx-auto px-4 py-3 text-[11px] text-[var(--ink-subtle)]/70 flex items-center justify-end tabular-nums">
+        <span>Квиз-студия {APP_VERSION}</span>
+      </footer>
 
       {/* Smartphone Question Preview Modal (F26) */}
       {previewOpen && activeQuestion && (

@@ -41,6 +41,7 @@ import { applyTheme, getSavedTheme } from '../lib/themes.js';
 import { getSoundEnabled, setSoundEnabled, playSound } from '../lib/sound.js';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
 
 function sanitizeCsvCell(value) {
   const str = String(value ?? '');
@@ -1310,6 +1311,10 @@ export default function HostPage() {
           </aside>
         </main>
 
+        <footer className="max-w-6xl w-full mx-auto px-4 py-3 text-[11px] text-[var(--ink-subtle)]/70 flex items-center justify-end tabular-nums">
+          <span>Квиз-студия {APP_VERSION}</span>
+        </footer>
+
         <ConfirmDialog
           open={Boolean(confirmDialog)}
           title={confirmDialog?.title}
@@ -1636,6 +1641,10 @@ export default function HostPage() {
           </div>
         )}
       </main>
+
+      <footer className="max-w-5xl w-full mx-auto px-4 py-3 text-[11px] text-[var(--ink-subtle)]/70 flex items-center justify-end tabular-nums">
+        <span>Квиз-студия {APP_VERSION}</span>
+      </footer>
 
       {/* Launch Game Modal */}
       {launchQuiz && (
