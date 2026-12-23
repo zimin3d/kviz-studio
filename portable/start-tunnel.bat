@@ -1,7 +1,7 @@
 @echo off
-chcp 65001 >nul
 cd /d "%~dp0"
-title Квиз-студия — Онлайн-режим (Cloudflare Tunnel)
+chcp 65001 >nul
+title Kviz Studio - Online Tunnel
 
 powershell -NoProfile -ExecutionPolicy Bypass -File "portable\tunnel.ps1"
 if errorlevel 1 pause

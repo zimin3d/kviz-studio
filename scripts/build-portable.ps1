@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Version = 'v1.5.3'
+  [string]$Version = 'v1.5.4'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -76,7 +76,30 @@ Copy-Item -Path (Join-Path $RootDir 'portable\config.env.example') -Destination 
 Copy-Item -Path (Join-Path $RootDir 'portable\update.ps1') -Destination (Join-Path $StageRoot 'portable\update.ps1') -Force
 Copy-Item -Path (Join-Path $RootDir 'portable\tunnel.ps1') -Destination (Join-Path $StageRoot 'portable\tunnel.ps1') -Force
 
-[System.IO.File]::WriteAllText((Join-Path $StageRoot 'VERSION'), "$Version`n")
+# Normalize line endings & BOMs for Windows 10 cmd.exe / PowerShell 5.1 compatibility
+$Utf8NoBom = New-Object System.Text.UTF8Encoding $false
+$Utf8Bom   = New-Object System.Text.UTF8Encoding $true
+
+foreach ($BatFile in (Get-ChildItem -Path $StageRoot -Filter '*.bat')) {
+  $Content = [System.IO.File]::ReadAllText($BatFile.FullName, $Utf8NoBom) -replace "`r?`n", "`r`n"
+  [System.IO.File]::WriteAllText($BatFile.FullName, $Content, $Utf8NoBom)
+}
+foreach ($Ps1File in (Get-ChildItem -Path (Join-Path $StageRoot 'portable') -Filter '*.ps1')) {
+  $Content = [System.IO.File]::ReadAllText($Ps1File.FullName) -replace "`r?`n", "`r`n"
+  [System.IO.File]::WriteAllText($Ps1File.FullName, $Content, $Utf8Bom)
+}
+foreach ($EnvFile in @('config.env', 'portable\config.env.example')) {
+  $EnvPath = Join-Path $StageRoot $EnvFile
+  if (Test-Path $EnvPath) {
+    $Content = [System.IO.File]::ReadAllText($EnvPath) -replace "`r?`n", "`r`n"
+    [System.IO.File]::WriteAllText($EnvPath, $Content, $Utf8NoBom)
+  }
+}
+$ReadmePath = Join-Path $StageRoot 'README-PORTABLE.txt'
+$ReadmeContent = [System.IO.File]::ReadAllText($ReadmePath) -replace "`r?`n", "`r`n"
+[System.IO.File]::WriteAllText($ReadmePath, $ReadmeContent, $Utf8Bom)
+
+[System.IO.File]::WriteAllText((Join-Path $StageRoot 'VERSION'), "$Version`n", $Utf8NoBom)
 
 # 4. Pack ZIP archive
 $ZipOut = Join-Path $ReleaseDir "kviz-studio-$Version-win-x64.zip"

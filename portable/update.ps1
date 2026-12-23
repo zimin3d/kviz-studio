@@ -4,6 +4,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $AppDir = Split-Path -Parent $PSScriptRoot
@@ -26,7 +27,7 @@ try {
   exit 1
 }
 
-$LatestVersion = String($Release.tag_name).Trim()
+$LatestVersion = ([string]$Release.tag_name).Trim()
 if ($LatestVersion -notmatch '^v?\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?$') {
   Write-Host "Некорректный тег релиза: $LatestVersion" -ForegroundColor Red
   exit 1

@@ -1,23 +1,23 @@
 @echo off
-chcp 65001 >nul
 cd /d "%~dp0\.."
-title Квиз-студия — Обновление из Git
+chcp 65001 >nul
+title Kviz Studio - Git Update
 
-echo [1/3] Получаем свежие изменения из GitHub...
+echo [1/3] Pulling latest changes from GitHub...
 git pull --ff-only
 if errorlevel 1 (
-  echo [ОШИБКА] Не удалось выполнить git pull.
+  echo [ERROR] git pull failed.
   pause
   exit /b 1
 )
 
-echo [2/3] Обновляем зависимости...
+echo [2/3] Installing dependencies...
 call npm.cmd install --no-audit --no-fund
 call npm.cmd --prefix client install --no-audit --no-fund
 
-echo [3/3] Пересобираем фронтенд...
+echo [3/3] Building frontend...
 call npm.cmd run build
 
 echo.
-echo Готово! Квиз-студия обновлена до последней версии.
+echo Done! Kviz Studio is up to date.
 pause
