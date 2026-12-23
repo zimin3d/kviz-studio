@@ -93,9 +93,20 @@ function parseJsonSafe(str, fallback) {
 function sanitizeImageUrl(raw) {
   const str = String(raw || '').trim().slice(0, 500);
   if (!str) return '';
-  if (/^\/uploads\/[a-zA-Z0-9._-]+$/.test(str)) return str;
+  if (/^\/uploads\/(?!\.\.?$)[a-zA-Z0-9._-]+$/.test(str)) return str;
   if (/^https:\/\/[^\s"'<>]+$/i.test(str)) return str;
   return '';
+}
+
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf']);
+
+function sanitizeSafeId(raw) {
+  if (typeof raw !== 'string') return crypto.randomUUID();
+  const trimmed = raw.trim();
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(trimmed) || RESERVED_KEYS.has(trimmed)) {
+    return crypto.randomUUID();
+  }
+  return trimmed;
 }
 
 const ORPHAN_GRACE_MS = 10 * 60 * 1000;
@@ -112,6 +123,18 @@ export function cleanupOrphanUploads() {
       .prepare("SELECT DISTINCT media_url FROM questions WHERE media_url LIKE '/uploads/%'")
       .all()) {
       used.add(path.basename(r.media_url));
+    }
+    // Preserve media still referenced by active persisted rooms
+    for (const r of db.prepare('SELECT state_json FROM active_rooms').all()) {
+      const snap = parseJsonSafe(r.state_json, null);
+      for (const q of snap?.quiz?.questions || []) {
+        if (typeof q?.imageUrl === 'string' && q.imageUrl.startsWith('/uploads/')) {
+          used.add(path.basename(q.imageUrl));
+        }
+        if (typeof q?.mediaUrl === 'string' && q.mediaUrl.startsWith('/uploads/')) {
+          used.add(path.basename(q.mediaUrl));
+        }
+      }
     }
     const now = Date.now();
     for (const file of fs.readdirSync(UPLOADS_DIR)) {
@@ -193,7 +216,7 @@ export function getQuiz(id) {
 
 export function saveQuiz(payload) {
   const now = Date.now();
-  const id = payload.id && typeof payload.id === 'string' ? payload.id.slice(0, 64) : crypto.randomUUID();
+  const id = sanitizeSafeId(payload.id);
   const title = String(payload.title || 'Новый квиз').trim().slice(0, 140) || 'Новый квиз';
   const description = String(payload.description || '').trim().slice(0, 800);
   const questions = Array.isArray(payload.questions) ? payload.questions.slice(0, 200) : [];
@@ -222,8 +245,12 @@ export function saveQuiz(payload) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
+    const seenQIds = new Set();
     questions.forEach((q, idx) => {
-      const qId = q.id && typeof q.id === 'string' ? q.id.slice(0, 64) : crypto.randomUUID();
+      let qId = sanitizeSafeId(q.id);
+      if (seenQIds.has(qId)) qId = crypto.randomUUID();
+      seenQIds.add(qId);
+
       const type = ['single', 'multiple', 'boolean', 'order', 'text'].includes(q.type) ? q.type : 'single';
       let options = Array.isArray(q.options)
         ? q.options.slice(0, 8).map((o) => String(o || '').trim().slice(0, 240))
@@ -231,9 +258,27 @@ export function saveQuiz(payload) {
       if (type === 'boolean' && options.length < 2) {
         options = ['Правда', 'Ложь'];
       }
-      let correct = Array.isArray(q.correct) ? q.correct.slice(0, 20) : [];
-      if (type === 'order' && correct.length !== options.length) {
-        correct = options.map((_, i) => i);
+      const rawCorrect = Array.isArray(q.correct) ? q.correct.slice(0, 20) : [];
+      let correct = [];
+      if (type === 'text') {
+        correct = rawCorrect
+          .map((s) => String(s || '').trim().slice(0, 200))
+          .filter(Boolean);
+      } else if (type === 'order') {
+        const uniq = [...new Set(rawCorrect.map(Number))].filter(
+          (i) => Number.isInteger(i) && i >= 0 && i < options.length
+        );
+        correct = uniq.length === options.length ? uniq : options.map((_, i) => i);
+      } else if (type === 'single' || type === 'boolean') {
+        const first = rawCorrect
+          .map(Number)
+          .find((i) => Number.isInteger(i) && i >= 0 && i < options.length);
+        correct = [first !== undefined ? first : 0];
+      } else {
+        correct = [...new Set(rawCorrect.map(Number))].filter(
+          (i) => Number.isInteger(i) && i >= 0 && i < options.length
+        );
+        if (!correct.length && options.length > 0) correct = [0];
       }
       const timeLimit = Math.max(5, Math.min(300, Number(q.timeLimit) || 45));
       const points = Math.max(10, Math.min(10000, Number(q.points) || 100));

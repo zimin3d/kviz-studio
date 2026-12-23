@@ -137,8 +137,9 @@ export default function EditorPage({ quizId }) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (!saving) handleSave();
-      } else if (e.key === 'Escape' && previewOpen) {
-        setPreviewOpen(false);
+      } else if (e.key === 'Escape') {
+        if (previewOpen) setPreviewOpen(false);
+        if (importOpen) setImportOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -624,7 +625,7 @@ export default function EditorPage({ quizId }) {
                             </span>
                           )}
                           {q.isWager && (
-                            <span className="text-[10px] font-bold px-1.5 rounded bg-rose-500/15 text-rose-400">
+                            <span className="text-[10px] font-bold px-1.5 rounded bg-[var(--signal-wrong-bg)] text-[var(--signal-wrong)]">
                               Ставка
                             </span>
                           )}
@@ -906,6 +907,43 @@ export default function EditorPage({ quizId }) {
                           className="input-field min-w-0 flex-1 rounded-xl px-3.5 py-2.5"
                         />
 
+                        {activeQuestion.type === 'order' && (
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={`Поднять позицию ${idx + 1} выше`}
+                              disabled={idx === 0}
+                              onClick={() => {
+                                const nextOpts = [...activeQuestion.options];
+                                [nextOpts[idx], nextOpts[idx - 1]] = [nextOpts[idx - 1], nextOpts[idx]];
+                                updateQuestion({
+                                  options: nextOpts,
+                                  correct: nextOpts.map((_, i) => i)
+                                });
+                              }}
+                              className="btn-tactile p-2 rounded-xl text-[var(--ink-muted)] disabled:opacity-25 min-h-[38px] min-w-[38px] flex items-center justify-center"
+                            >
+                              <ChevronUp className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Опустить позицию ${idx + 1} ниже`}
+                              disabled={idx === activeQuestion.options.length - 1}
+                              onClick={() => {
+                                const nextOpts = [...activeQuestion.options];
+                                [nextOpts[idx], nextOpts[idx + 1]] = [nextOpts[idx + 1], nextOpts[idx]];
+                                updateQuestion({
+                                  options: nextOpts,
+                                  correct: nextOpts.map((_, i) => i)
+                                });
+                              }}
+                              className="btn-tactile p-2 rounded-xl text-[var(--ink-muted)] disabled:opacity-25 min-h-[38px] min-w-[38px] flex items-center justify-center"
+                            >
+                              <ChevronDown className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
+
                         {activeQuestion.type !== 'boolean' && activeQuestion.options.length > 2 && (
                           <button
                             type="button"
@@ -1105,7 +1143,7 @@ export default function EditorPage({ quizId }) {
                 }
                 className={`btn-tactile inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border min-h-[38px] ${
                   activeQuestion.isWager
-                    ? 'bg-rose-500/15 border-rose-400 text-rose-300'
+                    ? 'bg-[var(--signal-wrong-bg)] border-[var(--signal-wrong)] text-[var(--signal-wrong)]'
                     : 'bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--ink-muted)]'
                 }`}
               >
@@ -1176,6 +1214,7 @@ export default function EditorPage({ quizId }) {
               </div>
               <button
                 type="button"
+                aria-label="Закрыть окно импорта"
                 onClick={() => setImportOpen(false)}
                 className="p-1.5 rounded-lg text-[var(--ink-muted)]"
               >
@@ -1245,7 +1284,7 @@ export default function EditorPage({ quizId }) {
           style={{ backgroundColor: 'var(--scrim-bg)' }}
           className="fixed inset-0 z-40 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="modal-card surface-panel rounded-[2rem] p-5 max-w-sm w-full space-y-4">
+          <div className="modal-card surface-panel rounded-[2rem] p-5 max-w-sm w-full max-h-[90dvh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
               <span>Предпросмотр (смартфон игрока)</span>
               <button
@@ -1259,10 +1298,23 @@ export default function EditorPage({ quizId }) {
             </div>
 
             <div className="surface-input rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
-                <span>Вопрос {selectedIndex + 1}</span>
+              <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)] flex-wrap">
+                <span className="flex items-center gap-1.5">
+                  <span>Вопрос {selectedIndex + 1}</span>
+                  {Number(activeQuestion.multiplier) === 2 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-amber)] font-semibold">
+                      ×2
+                    </span>
+                  )}
+                  {activeQuestion.isWager && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[var(--signal-wrong-bg)] text-[var(--signal-wrong)] font-semibold">
+                      🎲 Ва-банк
+                    </span>
+                  )}
+                </span>
                 <span className="tabular-nums">
-                  {activeQuestion.timeLimit || 45}с · {activeQuestion.points || 100} б.
+                  {activeQuestion.timeLimit || 45}с ·{' '}
+                  {(activeQuestion.points || 100) * (Number(activeQuestion.multiplier) === 2 ? 2 : 1)} б.
                 </span>
               </div>
               <div className="text-base font-semibold leading-snug">
@@ -1275,9 +1327,45 @@ export default function EditorPage({ quizId }) {
                   className="max-h-40 object-contain mx-auto rounded-xl"
                 />
               )}
+              {activeQuestion.mediaUrl && (
+                <div className="text-xs text-[var(--accent-amber)] bg-[var(--accent-surface)] rounded-xl px-3 py-2">
+                  {activeQuestion.mediaType === 'video' ? '🎬 Прикреплено видео (ТВ)' : '🎵 Прикреплено аудио (ТВ)'}
+                </div>
+              )}
             </div>
 
-            {activeQuestion.type !== 'text' ? (
+            {activeQuestion.type === 'boolean' ? (
+              <div className="grid grid-cols-2 gap-2.5">
+                {activeQuestion.options.map((opt, idx) => (
+                  <div
+                    key={idx}
+                    className="surface-input rounded-2xl py-6 px-3 text-center font-display text-sm"
+                  >
+                    {opt || (idx === 0 ? 'Правда' : 'Ложь')}
+                  </div>
+                ))}
+              </div>
+            ) : activeQuestion.type === 'order' ? (
+              <div className="space-y-2">
+                {activeQuestion.options.map((opt, idx) => (
+                  <div
+                    key={idx}
+                    className="surface-input rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 text-sm"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="font-display text-xs w-6 h-6 rounded-lg bg-[var(--accent-surface)] text-[var(--accent-amber)] flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <span className="truncate">{opt || `Позиция ${idx + 1}`}</span>
+                    </div>
+                    <span className="text-xs text-[var(--ink-muted)] shrink-0">↑ ↓</span>
+                  </div>
+                ))}
+                <div className="btn-primary rounded-xl py-2.5 text-center text-xs">
+                  Подтвердить порядок
+                </div>
+              </div>
+            ) : activeQuestion.type !== 'text' ? (
               <div className="space-y-2">
                 {activeQuestion.options.map((opt, idx) => (
                   <div

@@ -245,7 +245,8 @@ function tickBackgroundMusic() {
 }
 
 export function setMusicVolume(v) {
-  musicVolume = Math.max(0.05, Math.min(1, Number(v) || 0.35));
+  const num = Number(v);
+  musicVolume = Math.max(0.05, Math.min(1, Number.isFinite(num) ? num : 0.35));
 }
 
 export function setMusicMode(mode) {

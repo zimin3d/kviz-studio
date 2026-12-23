@@ -436,8 +436,28 @@
   12% {
     opacity: 1;
   }
+  80% {
+    opacity: 0.9;
+  }
   100% {
-    transform: translateY(260px) rotate(520deg);
+    transform: translateY(200px) rotate(480deg);
+    opacity: 0;
+  }
+}
+
+@keyframes confetti-fall-tv {
+  0% {
+    transform: translateY(-24px) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(72vh) rotate(560deg);
     opacity: 0;
   }
 }
@@ -450,6 +470,14 @@
   z-index: 20;
 }
 
+.confetti-layer-tv {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 30;
+}
+
 .confetti-piece {
   position: absolute;
   top: 0;
@@ -460,6 +488,10 @@
   animation-timing-function: cubic-bezier(0.25, 0.46, 0.45, 0.94);
   animation-iteration-count: 2;
   animation-fill-mode: both;
+}
+
+.confetti-layer-tv .confetti-piece {
+  animation-name: confetti-fall-tv;
 }
 
 @keyframes reaction-rise {

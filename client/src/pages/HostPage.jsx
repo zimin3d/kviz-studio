@@ -51,7 +51,7 @@ const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '
 
 function sanitizeCsvCell(value) {
   const str = String(value ?? '');
-  const guarded = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  const guarded = /^(?:[=+\-@\t\r\n]|\s+[=+\-@])/.test(str) ? `'${str}` : str;
   return `"${guarded.replace(/"/g, '""')}"`;
 }
 
@@ -229,7 +229,7 @@ export default function HostPage() {
   useEffect(() => {
     if (!roomState) return;
     const onKeyDown = (e) => {
-      if (confirmDialog || roomMenuOpen) return;
+      if (confirmDialog || roomMenuOpen || resultCardOpen) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -250,7 +250,7 @@ export default function HostPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [roomState, confirmDialog, roomMenuOpen]);
+  }, [roomState, confirmDialog, roomMenuOpen, resultCardOpen]);
 
   // Default QR/invite base URL to LAN IP when opened via localhost
   useEffect(() => {
@@ -669,7 +669,10 @@ export default function HostPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => emitHost('host:extend-timer', { seconds: 15 })}
+                    onClick={() => {
+                      emitHost('host:extend-timer', { seconds: 15 });
+                      showToast('+15 сек к таймеру');
+                    }}
                     title="Добавить 15 секунд к текущему таймеру"
                     className="btn-tactile btn-secondary rounded-xl px-3 py-2.5 text-sm flex items-center gap-1 min-h-[40px] tabular-nums"
                   >
@@ -999,7 +1002,7 @@ export default function HostPage() {
                         </span>
                       )}
                       {question.isWager && (
-                        <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 font-semibold">
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--signal-wrong-bg)] text-[var(--signal-wrong)] font-semibold">
                           🎲 Ва-банк
                         </span>
                       )}
@@ -1055,7 +1058,7 @@ export default function HostPage() {
                   )}
 
                   {phase === 'REVIEW' && stats?.fastestCorrect && (
-                    <div className="rounded-2xl bg-emerald-500/10 border border-emerald-400/35 px-4 py-2.5 text-xs flex items-center gap-2 text-emerald-300">
+                    <div className="rounded-2xl bg-[var(--signal-correct-bg)] border border-[var(--signal-correct)]/40 px-4 py-2.5 text-xs flex items-center gap-2 text-[var(--signal-correct)]">
                       <Zap className="w-4 h-4 shrink-0" />
                       <span>
                         Самый быстрый верный ответ: <strong>{stats.fastestCorrect.playerName}</strong>
@@ -1078,7 +1081,28 @@ export default function HostPage() {
                   )}
 
                   {/* Option distribution (uses semantic theme tokens & GPU scaleX) */}
-                  {question.type !== 'text' && (
+                  {question.type === 'order' ? (
+                    <div className="space-y-2 pt-2">
+                      {(showCorrectOnConsole
+                        ? question.correct || question.options.map((_, i) => i)
+                        : question.options.map((_, i) => i)
+                      ).map((optIdx, pos) => (
+                        <div
+                          key={`${optIdx}-${pos}`}
+                          className={`rounded-2xl p-3 border flex items-center gap-3 ${
+                            showCorrectOnConsole
+                              ? 'border-[var(--signal-correct)] bg-[var(--signal-correct-bg)]'
+                              : 'border-[var(--border-hairline)] bg-[var(--bg-input)]'
+                          }`}
+                        >
+                          <span className="font-display tabular-nums text-xs w-7 h-7 rounded-lg bg-[var(--bg-elevated)] text-[var(--accent-amber)] flex items-center justify-center shrink-0">
+                            {showCorrectOnConsole ? pos + 1 : '•'}
+                          </span>
+                          <span className="text-sm font-medium">{question.options?.[optIdx]}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : question.type !== 'text' && (
                     <div className="space-y-2.5 pt-2">
                       {question.options.map((opt, idx) => {
                         const isCorrect =
@@ -1218,11 +1242,15 @@ export default function HostPage() {
                     <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                       {stats.responses.map((r) => {
                         const formattedVal =
-                          question.type === 'single'
+                          question.type === 'single' || question.type === 'boolean'
                             ? `${LETTERS[r.value] || r.value} — ${question.options?.[r.value] || ''}`
-                            : (Array.isArray(r.value) ? r.value : [])
-                                .map((i) => `${LETTERS[i] || i} (${question.options?.[i] || ''})`)
-                                .join(', ');
+                            : question.type === 'order'
+                              ? (Array.isArray(r.value) ? r.value : [])
+                                  .map((i, p) => `${p + 1}. ${question.options?.[i] || ''}`)
+                                  .join(' → ')
+                              : (Array.isArray(r.value) ? r.value : [])
+                                  .map((i) => `${LETTERS[i] || i} (${question.options?.[i] || ''})`)
+                                  .join(', ');
 
                         return (
                           <div
@@ -1256,10 +1284,12 @@ export default function HostPage() {
                                   className={`font-display tabular-nums text-xs ${
                                     r.isCorrect
                                       ? 'text-[var(--signal-correct)]'
-                                      : 'text-[var(--ink-muted)]'
+                                      : r.pointsEarned < 0
+                                        ? 'text-[var(--signal-wrong)]'
+                                        : 'text-[var(--ink-muted)]'
                                   }`}
                                 >
-                                  +{r.pointsEarned}
+                                  {r.pointsEarned > 0 ? `+${r.pointsEarned}` : r.pointsEarned}
                                 </span>
                                 <button
                                   type="button"
@@ -1409,7 +1439,7 @@ export default function HostPage() {
         </footer>
 
         {/* Compact Mobile Remote Control Bar (so host can walk around with phone) */}
-        <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 surface-header backdrop-blur border-t border-[var(--border-hairline)] px-3 py-2.5 flex items-center gap-2">
+        <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 surface-header backdrop-blur border-t border-[var(--border-hairline)] px-3 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] flex items-center gap-2">
           {phase === 'LOBBY' && (
             <button
               type="button"
@@ -1423,6 +1453,7 @@ export default function HostPage() {
             <>
               <button
                 type="button"
+                aria-label={roomState.isPaused ? 'Продолжить таймер' : 'Поставить на паузу'}
                 onClick={() => emitHost('host:toggle-pause')}
                 className="btn-tactile btn-secondary rounded-xl px-3.5 py-3 text-xs flex items-center gap-1"
               >
@@ -1430,7 +1461,10 @@ export default function HostPage() {
               </button>
               <button
                 type="button"
-                onClick={() => emitHost('host:extend-timer', { seconds: 15 })}
+                onClick={() => {
+                  emitHost('host:extend-timer', { seconds: 15 });
+                  showToast('+15 сек к таймеру');
+                }}
                 className="btn-tactile btn-secondary rounded-xl px-3 py-3 text-xs tabular-nums"
               >
                 +15с
@@ -1503,7 +1537,7 @@ export default function HostPage() {
         {toast && (
           <div
             role="status"
-            className="toast-pill fixed bottom-5 left-1/2 bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-sm px-4 py-2.5 rounded-2xl shadow-xl z-50"
+            className="toast-pill fixed bottom-20 sm:bottom-5 left-1/2 bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-sm px-4 py-2.5 rounded-2xl shadow-xl z-50"
           >
             {toast}
           </div>

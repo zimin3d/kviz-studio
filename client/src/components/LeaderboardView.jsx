@@ -13,13 +13,13 @@ function RankDeltaBadge({ delta }) {
   if (!delta) return null;
   if (delta > 0) {
     return (
-      <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 tabular-nums shrink-0">
+      <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--signal-correct-bg)] text-[var(--signal-correct)] tabular-nums shrink-0">
         <ArrowUp className="w-3 h-3" />+{delta}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400 tabular-nums shrink-0">
+    <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--signal-wrong-bg)] text-[var(--signal-wrong)] tabular-nums shrink-0">
       <ArrowDown className="w-3 h-3" />{delta}
     </span>
   );
@@ -165,7 +165,7 @@ export default function LeaderboardView({
                         ? 'var(--podium-2-bg)'
                         : 'var(--podium-3-bg)'
                   }}
-                  className={`${orderClass} rounded-2xl border-2 p-3.5 flex flex-col justify-between text-center transition-all duration-500 ${heightClass} ${
+                  className={`${orderClass} rounded-2xl border-2 p-3.5 flex flex-col justify-between text-center transition-all duration-500 motion-reduce:transition-none motion-reduce:transform-none ${heightClass} ${
                     visible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-6 scale-95'
                   }`}
                 >
@@ -257,7 +257,7 @@ export default function LeaderboardView({
                         {entry.streak >= 2 && (
                           <span
                             title={`Серия правильных ответов: ${entry.streak}`}
-                            className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 tabular-nums shrink-0"
+                            className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-amber)] tabular-nums shrink-0"
                           >
                             <Flame className="w-3 h-3" />
                             {entry.streak}

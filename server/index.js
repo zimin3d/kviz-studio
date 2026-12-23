@@ -42,6 +42,7 @@ const corsOptions = {
 };
 
 const app = express();
+app.disable('x-powered-by');
 const server = http.createServer(app);
 const io = new SocketIOServer(server, {
   cors: corsOptions
@@ -63,7 +64,10 @@ app.use(express.json({ limit: '5mb' }));
 app.use(
   '/uploads',
   (_req, res, next) => {
-    res.setHeader('Content-Security-Policy', "default-src 'none'");
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox"
+    );
     next();
   },
   express.static(UPLOADS_DIR)
@@ -109,9 +113,8 @@ function getLocalNetworkUrl(port) {
 }
 
 function isPinValid(candidate) {
-  const a = Buffer.from(String(candidate || '').trim());
-  const b = Buffer.from(HOST_PIN);
-  if (a.length !== b.length) return false;
+  const a = crypto.createHash('sha256').update(String(candidate || '').trim()).digest();
+  const b = crypto.createHash('sha256').update(HOST_PIN).digest();
   return crypto.timingSafeEqual(a, b);
 }
 
@@ -136,10 +139,8 @@ function getClientIp(reqOrSocket) {
     return reqOrSocket.socket.remoteAddress || 'unknown';
   }
 
-  // Socket.IO connection
+  // Socket.IO connection (never trust unverified x-real-ip)
   if (TRUST_PROXY) {
-    const realIp = reqOrSocket.handshake?.headers?.['x-real-ip'];
-    if (realIp) return String(realIp).trim();
     const xff = reqOrSocket.handshake?.headers?.['x-forwarded-for'];
     if (xff) {
       const parts = String(xff)
@@ -158,9 +159,14 @@ function getClientIp(reqOrSocket) {
 
 function checkPinRateLimit(ip) {
   const now = Date.now();
-  if (globalPinState.blockedUntil && now < globalPinState.blockedUntil) {
-    const secs = Math.ceil((globalPinState.blockedUntil - now) / 1000);
-    return { allowed: false, retryAfterSec: secs };
+  if (!isLoopbackIp(ip)) {
+    if (globalPinState.blockedUntil && now < globalPinState.blockedUntil) {
+      const secs = Math.ceil((globalPinState.blockedUntil - now) / 1000);
+      return { allowed: false, retryAfterSec: secs };
+    }
+    if (globalPinState.blockedUntil && now >= globalPinState.blockedUntil) {
+      globalPinState = { fails: 0, windowStart: now, blockedUntil: 0 };
+    }
   }
   const rec = pinAttempts.get(ip);
   if (!rec) return { allowed: true };
@@ -176,6 +182,11 @@ function checkPinRateLimit(ip) {
 
 function recordPinFailure(ip) {
   const now = Date.now();
+  if (pinAttempts.size > 2000) {
+    for (const [k, v] of pinAttempts.entries()) {
+      if (v.blockedUntil && now >= v.blockedUntil) pinAttempts.delete(k);
+    }
+  }
   const rec = pinAttempts.get(ip) || { fails: 0, blockedUntil: 0 };
   rec.fails += 1;
   if (rec.fails >= PIN_MAX_FAILS) {
@@ -183,12 +194,14 @@ function recordPinFailure(ip) {
   }
   pinAttempts.set(ip, rec);
 
-  if (now - globalPinState.windowStart > PIN_LOCK_MS) {
-    globalPinState = { fails: 0, windowStart: now, blockedUntil: 0 };
-  }
-  globalPinState.fails += 1;
-  if (globalPinState.fails >= GLOBAL_MAX_FAILS) {
-    globalPinState.blockedUntil = now + GLOBAL_LOCK_MS;
+  if (!isLoopbackIp(ip)) {
+    if (now - globalPinState.windowStart > PIN_LOCK_MS) {
+      globalPinState = { fails: 0, windowStart: now, blockedUntil: 0 };
+    }
+    globalPinState.fails += 1;
+    if (globalPinState.fails >= GLOBAL_MAX_FAILS) {
+      globalPinState.blockedUntil = now + GLOBAL_LOCK_MS;
+    }
   }
 }
 
@@ -213,8 +226,13 @@ function requireHostAuth(req, res, next) {
   next();
 }
 
+function getSafeProto(req) {
+  const raw = TRUST_PROXY ? String(req.headers['x-forwarded-proto'] || req.protocol || 'http') : String(req.protocol || 'http');
+  return raw.split(',')[0].trim().toLowerCase() === 'https' ? 'https' : 'http';
+}
+
 function resolveSafeJoinBaseUrl(req, requestedOrigin) {
-  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+  const proto = getSafeProto(req);
   const defaultOrigin = `${proto}://${req.get('host')}`;
   if (!requestedOrigin) return defaultOrigin;
 
@@ -290,10 +308,61 @@ const uploadMedia = multer({
   }
 });
 
+function verifyFileMagicBytes(filePath, mimetype) {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(16);
+    const bytesRead = fs.readSync(fd, buf, 0, 16, 0);
+    fs.closeSync(fd);
+    if (bytesRead < 4) return false;
+
+    switch (mimetype) {
+      case 'image/png':
+        return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+      case 'image/jpeg':
+        return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+      case 'image/gif':
+        return buf.subarray(0, 4).toString('ascii') === 'GIF8';
+      case 'image/webp':
+        return (
+          buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+          buf.subarray(8, 12).toString('ascii') === 'WEBP'
+        );
+      case 'audio/mpeg':
+      case 'audio/mp3':
+        return (
+          buf.subarray(0, 3).toString('ascii') === 'ID3' ||
+          (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)
+        );
+      case 'audio/wav':
+      case 'audio/x-wav':
+        return (
+          buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+          buf.subarray(8, 12).toString('ascii') === 'WAVE'
+        );
+      case 'audio/ogg':
+        return buf.subarray(0, 4).toString('ascii') === 'OggS';
+      case 'audio/mp4':
+      case 'audio/x-m4a':
+      case 'video/mp4':
+        return buf.subarray(4, 8).toString('ascii') === 'ftyp';
+      case 'audio/webm':
+      case 'video/webm':
+        return buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+      default:
+        return false;
+    }
+  } catch {
+    return false;
+  }
+}
+
 function parsePlainTextQuiz(rawText, fallbackTitle = 'Импортированный квиз') {
-  const lines = String(rawText || '')
+  const safeText = String(rawText || '').slice(0, 512 * 1024);
+  const lines = safeText
     .replace(/\r\n/g, '\n')
     .split('\n')
+    .slice(0, 4000)
     .map((l) => l.trim());
 
   let title = String(fallbackTitle || 'Импортированный квиз').trim();
@@ -343,10 +412,10 @@ function parsePlainTextQuiz(rawText, fallbackTitle = 'Импортированн
         }
       } else {
         const isMarkedCorrect =
-          /^\s*(?:\*|\+|\[x\]|✓|✔)/i.test(line) || /\s*(?:\*|✓|✔|\(верно\)|\(правильно\))\s*$/i.test(line);
+          /^(?:\*|\+|\[x\]|✓|✔)/i.test(line) || /(?:\*|✓|✔|\(верно\)|\(правильно\))$/i.test(line);
         const optText = line
-          .replace(/^\s*(?:\*|\+|\[x\]|\[ \]|-|•|✓|✔|[A-Ha-hА-Да-д\d][.)])\s*/i, '')
-          .replace(/\s*(?:\*|✓|✔|\(верно\)|\(правильно\))\s*$/i, '')
+          .replace(/^(?:\*|\+|\[x\]|\[ \]|-|•|✓|✔|[A-Ha-hА-Да-д\d][.)])\s*/i, '')
+          .replace(/(?:\*|✓|✔|\(верно\)|\(правильно\))$/i, '')
           .trim();
         if (optText) {
           if (isMarkedCorrect) correct.push(options.length);
@@ -506,7 +575,9 @@ app.get('/api/host/quizzes/:id', requireHostAuth, (req, res) => {
 
 app.post('/api/host/quizzes', requireHostAuth, (req, res) => {
   try {
-    const saved = saveQuiz(req.body);
+    const body = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+    delete body.id;
+    const saved = saveQuiz(body);
     res.json(saved);
   } catch (err) {
     res.status(400).json({ error: err.message || 'Ошибка сохранения квиза' });
@@ -534,9 +605,20 @@ app.delete('/api/host/quizzes/:id', requireHostAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/host/upload', requireHostAuth, upload.single('image'), (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'Файл не загружен' });
-  res.json({ url: `/uploads/${req.file.filename}` });
+app.post('/api/host/upload', requireHostAuth, (req, res) => {
+  upload.single('image')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ error: err.message || 'Ошибка загрузки изображения' });
+    }
+    if (!req.file) return res.status(400).json({ error: 'Файл не загружен' });
+    if (!verifyFileMagicBytes(req.file.path, req.file.mimetype)) {
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch {}
+      return res.status(400).json({ error: 'Содержимое файла не соответствует формату изображения' });
+    }
+    res.json({ url: `/uploads/${req.file.filename}` });
+  });
 });
 
 app.post('/api/host/upload-media', requireHostAuth, (req, res) => {
@@ -545,6 +627,12 @@ app.post('/api/host/upload-media', requireHostAuth, (req, res) => {
       return res.status(400).json({ error: err.message || 'Ошибка загрузки медиафайла' });
     }
     if (!req.file) return res.status(400).json({ error: 'Медиафайл не загружен' });
+    if (!verifyFileMagicBytes(req.file.path, req.file.mimetype)) {
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch {}
+      return res.status(400).json({ error: 'Содержимое файла не соответствует аудио/видео формату' });
+    }
     const meta = ALLOWED_MEDIA_MIMES[req.file.mimetype] || { type: 'audio' };
     res.json({ url: `/uploads/${req.file.filename}`, mediaType: meta.type });
   });
@@ -560,7 +648,8 @@ app.get('/api/host/quizzes/:id/export', requireHostAuth, (req, res) => {
     description: quiz.description,
     questions: quiz.questions.map(({ id: _id, ...q }) => q)
   };
-  res.setHeader('Content-Disposition', `attachment; filename="quiz-${quiz.id.slice(0, 8)}.json"`);
+  const safeFileId = String(quiz.id || 'quiz').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12) || 'quiz';
+  res.setHeader('Content-Disposition', `attachment; filename="quiz-${safeFileId}.json"`);
   res.json(exportPayload);
 });
 
@@ -571,7 +660,7 @@ app.post('/api/host/quizzes/import', requireHostAuth, (req, res) => {
     if (json && typeof json === 'object') {
       parsed = json;
     } else if (typeof rawText === 'string' && rawText.trim()) {
-      const trimmed = rawText.trim();
+      const trimmed = rawText.slice(0, 512 * 1024).trim();
       if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
         const obj = JSON.parse(trimmed);
         parsed = Array.isArray(obj) ? { title: title || 'Импортированный квиз', questions: obj } : obj;
@@ -587,7 +676,7 @@ app.post('/api/host/quizzes/import', requireHostAuth, (req, res) => {
     const saved = saveQuiz({
       title: parsed.title || title || 'Импортированный квиз',
       description: parsed.description || '',
-      questions: parsed.questions
+      questions: parsed.questions.map(({ id: _id, ...q }) => q)
     });
     res.json(saved);
   } catch (err) {
@@ -628,11 +717,26 @@ app.get('/api/host/history', requireHostAuth, (_req, res) => {
 });
 
 // Socket.IO real-time events
+const leavePreviousSocketRooms = (socket) => {
+  const oldCode = socket.data.roomCode;
+  if (oldCode) {
+    socket.leave(`room:${oldCode}`);
+    socket.leave(`host:${oldCode}`);
+    socket.leave(`screen:${oldCode}`);
+  }
+  socket.data.hostAuthed = false;
+  socket.data.role = null;
+  socket.data.roomCode = null;
+  socket.data.playerId = null;
+};
+
 io.on('connection', (socket) => {
   // Player joins or reconnects to room
   socket.on('player:join', (payload, cb) => {
     try {
-      const { code, playerId, secretToken, name, teamId, newTeamName } = payload || {};
+      const data = payload && typeof payload === 'object' ? payload : {};
+      const { code, playerId, secretToken, name, teamId, newTeamName } = data;
+      leavePreviousSocketRooms(socket);
       const { room, player } = gameManager.joinPlayer(code, {
         playerId,
         secretToken,
@@ -657,76 +761,99 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('player:answer', ({ value, wager } = {}, cb) => {
+  socket.on('player:answer', (payload, cb) => {
     if (socket.data.role !== 'player' || !socket.data.roomCode || !socket.data.playerId) {
       return cb?.({ ok: false, error: 'Сессия игрока не найдена' });
     }
     try {
-      gameManager.submitAnswer(socket.data.roomCode, socket.data.playerId, value, wager);
+      const data = payload && typeof payload === 'object' ? payload : {};
+      gameManager.submitAnswer(socket.data.roomCode, socket.data.playerId, data.value, data.wager);
       cb?.({ ok: true });
     } catch (err) {
       cb?.({ ok: false, error: err.message });
     }
   });
 
-  socket.on('player:reaction', ({ emoji } = {}, cb) => {
+  socket.on('player:reaction', (payload, cb) => {
     if (socket.data.role !== 'player' || !socket.data.roomCode || !socket.data.playerId) {
       return cb?.({ ok: false });
     }
-    const ok = gameManager.sendReaction(socket.data.roomCode, socket.data.playerId, emoji);
-    cb?.({ ok });
+    try {
+      const data = payload && typeof payload === 'object' ? payload : {};
+      const ok = gameManager.sendReaction(socket.data.roomCode, socket.data.playerId, data.emoji);
+      cb?.({ ok });
+    } catch {
+      cb?.({ ok: false });
+    }
   });
 
   socket.on('player:leave', (_payload, cb) => {
     if (socket.data.role === 'player' && socket.data.roomCode && socket.data.playerId) {
       const code = socket.data.roomCode;
       const pid = socket.data.playerId;
-      socket.leave(`room:${code}`);
-      socket.data.role = null;
-      socket.data.roomCode = null;
-      socket.data.playerId = null;
+      leavePreviousSocketRooms(socket);
       gameManager.leavePlayer(code, pid);
+    } else {
+      leavePreviousSocketRooms(socket);
     }
     cb?.({ ok: true });
   });
 
   // TV / Projector big screen attaches to a room (read-only, no spoilers)
-  socket.on('screen:join', ({ code }, cb) => {
-    const room = gameManager.getRoom(code);
-    if (!room) return cb?.({ ok: false, error: 'Комната с таким кодом не найдена' });
+  socket.on('screen:join', (payload, cb) => {
+    try {
+      const data = payload && typeof payload === 'object' ? payload : {};
+      const room = gameManager.getRoom(data.code);
+      if (!room) return cb?.({ ok: false, error: 'Комната с таким кодом не найдена' });
 
-    socket.join(`screen:${room.code}`);
-    socket.join(`room:${room.code}`);
-    socket.data.role = 'screen';
-    socket.data.roomCode = room.code;
+      leavePreviousSocketRooms(socket);
+      socket.join(`screen:${room.code}`);
+      socket.join(`room:${room.code}`);
+      socket.data.role = 'screen';
+      socket.data.roomCode = room.code;
 
-    cb?.({ ok: true, state: gameManager.buildScreenState(room) });
+      cb?.({ ok: true, state: gameManager.buildScreenState(room) });
+    } catch {
+      cb?.({ ok: false, error: 'Не удалось подключиться к экрану' });
+    }
   });
 
   // Host attaches to a room
-  socket.on('host:join', ({ code, pin }, cb) => {
-    const ip = getClientIp(socket);
-    const limit = checkPinRateLimit(ip);
-    if (!limit.allowed) {
-      return cb?.({
-        ok: false,
-        error: `Слишком много неверных попыток. Повторите через ${limit.retryAfterSec} с.`
-      });
-    }
-    if (!isPinValid(pin)) {
-      recordPinFailure(ip);
-      return cb?.({ ok: false, error: 'Неверный PIN ведущего' });
-    }
-    clearPinFailures(ip);
-    const room = gameManager.getRoom(code);
-    if (!room) return cb?.({ ok: false, error: 'Комната не найдена' });
+  socket.on('host:join', (payload, cb) => {
+    try {
+      const data = payload && typeof payload === 'object' ? payload : {};
+      const ip = getClientIp(socket);
+      const limit = checkPinRateLimit(ip);
+      if (!limit.allowed) {
+        leavePreviousSocketRooms(socket);
+        return cb?.({
+          ok: false,
+          error: `Слишком много неверных попыток. Повторите через ${limit.retryAfterSec} с.`
+        });
+      }
+      if (!isPinValid(data.pin)) {
+        recordPinFailure(ip);
+        leavePreviousSocketRooms(socket);
+        return cb?.({ ok: false, error: 'Неверный PIN ведущего' });
+      }
+      clearPinFailures(ip);
+      const room = gameManager.getRoom(data.code);
+      if (!room) {
+        leavePreviousSocketRooms(socket);
+        return cb?.({ ok: false, error: 'Комната не найдена' });
+      }
 
-    socket.join(`host:${room.code}`);
-    socket.data.role = 'host';
-    socket.data.roomCode = room.code;
-    socket.data.hostAuthed = true;
+      leavePreviousSocketRooms(socket);
+      socket.join(`host:${room.code}`);
+      socket.data.role = 'host';
+      socket.data.roomCode = room.code;
+      socket.data.hostAuthed = true;
 
-    cb?.({ ok: true, state: gameManager.buildHostState(room) });
+      cb?.({ ok: true, state: gameManager.buildHostState(room) });
+    } catch {
+      leavePreviousSocketRooms(socket);
+      cb?.({ ok: false, error: 'Не удалось подключиться как ведущий' });
+    }
   });
 
   const withHostAuth = (handler) => (payload, cb) => {
@@ -787,6 +914,12 @@ if (fs.existsSync(CLIENT_DIST)) {
     res.sendFile(path.join(CLIENT_DIST, 'index.html'));
   });
 }
+
+// Global JSON error handler (prevents leaking stack traces on malformed JSON/multipart)
+app.use((err, _req, res, _next) => {
+  const status = err?.status || 400;
+  res.status(status).json({ error: err?.message || 'Ошибка обработки запроса' });
+});
 
 server.listen(PORT, '0.0.0.0', () => {
   const lanUrl = getLocalNetworkUrl(PORT);

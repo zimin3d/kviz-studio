@@ -362,11 +362,11 @@ export default function PlayerPage() {
     window.history.replaceState({}, '', '/');
   }
 
-  function sendAnswer(value) {
+  function sendAnswer(value, wagerOverride = undefined) {
     if (!gameState || gameState.phase !== 'QUESTION' || gameState.isPaused) return;
     setAnswerError('');
     setSendingAnswer(true);
-    if (gameState.question?.type === 'single') {
+    if (gameState.question?.type === 'single' || gameState.question?.type === 'boolean') {
       setOptimisticSingle(value);
     }
     playSound('lockIn', 'player');
@@ -381,11 +381,12 @@ export default function PlayerPage() {
       setAnswerError('Нет ответа от сервера — проверьте интернет и нажмите ещё раз');
     }, 3500);
 
+    const effectiveWager = wagerOverride !== undefined ? wagerOverride : wagerDraft;
     const payload = {
       code: gameState.code,
       playerId,
       value,
-      ...(gameState.question?.isWager ? { wager: wagerDraft } : {})
+      ...(gameState.question?.isWager ? { wager: effectiveWager } : {})
     };
     socket.emit('player:answer', payload, (res) => {
       if (settled) return;
@@ -683,14 +684,22 @@ export default function PlayerPage() {
   const { phase, question, myAnswer, me, myTeam, settings, totalQuestions, questionIndex } = gameState;
   const effectiveSingleChoice =
     optimisticSingle !== null ? optimisticSingle : myAnswer?.value;
+  const isWagerChanged = Boolean(question?.isWager && myAnswer && myAnswer.wager !== wagerDraft);
   const isMultiDirty =
     question?.type === 'multiple' &&
     Boolean(myAnswer) &&
-    !sameMultiArray(multiDraft, myAnswer.value);
+    (!sameMultiArray(multiDraft, myAnswer.value) || isWagerChanged);
   const isTextDirty =
     question?.type === 'text' &&
     Boolean(myAnswer) &&
-    textDraft.trim() !== String(myAnswer.value || '').trim();
+    (textDraft.trim() !== String(myAnswer.value || '').trim() || isWagerChanged);
+  const isOrderDirty =
+    question?.type === 'order' &&
+    Boolean(myAnswer) &&
+    (!Array.isArray(myAnswer.value) ||
+      myAnswer.value.length !== orderDraft.length ||
+      orderDraft.some((v, i) => v !== myAnswer.value[i]) ||
+      isWagerChanged);
 
   return (
     <div className="app-shell flex flex-col max-w-lg mx-auto">
@@ -871,14 +880,14 @@ export default function PlayerPage() {
                     </span>
                   )}
                   {question.isWager && (
-                    <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 font-semibold">
+                    <span className="px-2 py-0.5 rounded-full bg-[var(--signal-wrong-bg)] text-[var(--signal-wrong)] font-semibold">
                       🎲 Ва-банк
                     </span>
                   )}
                 </span>
                 <span className="tabular-nums flex items-center gap-1.5">
                   {me?.streak >= 2 && (
-                    <span className="inline-flex items-center gap-0.5 text-amber-400 font-semibold">
+                    <span className="inline-flex items-center gap-0.5 text-[var(--accent-amber)] font-semibold">
                       <Flame className="w-3.5 h-3.5" />
                       {me.streak}
                     </span>
@@ -907,9 +916,11 @@ export default function PlayerPage() {
 
             {/* Wager / Ва-банк stake selector */}
             {question.isWager && (
-              <div className="surface-panel rounded-2xl p-4 space-y-2.5 border border-rose-400/35">
+              <div className="surface-panel rounded-2xl p-4 space-y-2.5 border border-[var(--signal-wrong)]/40">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-rose-300">🎲 Ваша ставка (риск-вопрос)</span>
+                  <span className="font-semibold text-[var(--signal-wrong)]">
+                    🎲 Ваша ставка (риск-вопрос)
+                  </span>
                   <span className="font-display tabular-nums text-sm text-[var(--accent-amber)]">
                     {wagerDraft} б.
                   </span>
@@ -929,10 +940,19 @@ export default function PlayerPage() {
                           key={p.label}
                           type="button"
                           disabled={gameState.isPaused}
-                          onClick={() => setWagerDraft(p.val)}
-                          className={`btn-tactile rounded-xl py-2 px-1.5 text-xs font-medium border tabular-nums ${
+                          onClick={() => {
+                            setWagerDraft(p.val);
+                            if (
+                              (question.type === 'single' || question.type === 'boolean') &&
+                              effectiveSingleChoice !== undefined &&
+                              effectiveSingleChoice !== null
+                            ) {
+                              sendAnswer(effectiveSingleChoice, p.val);
+                            }
+                          }}
+                          className={`btn-tactile rounded-xl py-2 px-1.5 text-xs font-medium border tabular-nums min-h-[38px] ${
                             wagerDraft === p.val
-                              ? 'bg-rose-500/20 border-rose-400 text-rose-200'
+                              ? 'bg-[var(--signal-wrong-bg)] border-[var(--signal-wrong)] text-[var(--signal-wrong)] font-semibold'
                               : 'bg-[var(--bg-input)] border-[var(--border-hairline)] text-[var(--ink-muted)]'
                           }`}
                         >
@@ -943,7 +963,7 @@ export default function PlayerPage() {
                   );
                 })()}
                 <p className="text-[11px] text-[var(--ink-muted)]">
-                  Верно: +{wagerDraft} б. · Ошибка: −{wagerDraft} б. (выберите ставку перед ответом)
+                  Верно: +{wagerDraft} б. · Ошибка: −{wagerDraft} б.
                 </p>
               </div>
             )}
@@ -984,7 +1004,9 @@ export default function PlayerPage() {
                       )}
                       <span
                         className={`${
-                          question.type === 'boolean' ? 'font-display text-lg' : 'text-base flex-1'
+                          question.type === 'boolean'
+                            ? 'font-display text-base sm:text-lg break-words'
+                            : 'text-base flex-1'
                         } leading-snug`}
                       >
                         {opt}
@@ -1029,13 +1051,13 @@ export default function PlayerPage() {
                       <span className="text-sm font-medium flex-1 leading-snug">
                         {question.options[optIdx]}
                       </span>
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
                           disabled={gameState.isPaused || pos === 0}
                           onClick={() => moveOrderItem(pos, -1)}
                           aria-label="Поднять выше"
-                          className="btn-tactile btn-secondary rounded-xl p-2 disabled:opacity-30"
+                          className="btn-tactile btn-secondary rounded-xl min-w-[40px] min-h-[40px] flex items-center justify-center disabled:opacity-30"
                         >
                           <ChevronUp className="w-4 h-4" />
                         </button>
@@ -1044,7 +1066,7 @@ export default function PlayerPage() {
                           disabled={gameState.isPaused || pos === orderDraft.length - 1}
                           onClick={() => moveOrderItem(pos, 1)}
                           aria-label="Опустить ниже"
-                          className="btn-tactile btn-secondary rounded-xl p-2 disabled:opacity-30"
+                          className="btn-tactile btn-secondary rounded-xl min-w-[40px] min-h-[40px] flex items-center justify-center disabled:opacity-30"
                         >
                           <ChevronDown className="w-4 h-4" />
                         </button>
@@ -1059,13 +1081,24 @@ export default function PlayerPage() {
                   className="btn-tactile btn-primary w-full rounded-2xl py-3.5 text-sm min-h-[48px] flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   <Check className="w-4 h-4" />
-                  {myAnswer ? 'Обновить порядок' : 'Подтвердить порядок'}
+                  {myAnswer ? (isOrderDirty ? 'Обновить порядок •' : 'Обновить порядок') : 'Подтвердить порядок'}
                 </button>
-                {myAnswer && (
-                  <p role="status" className="text-xs text-center text-[var(--ink-muted)]">
-                    Порядок сохранён. Можно изменить до окончания таймера.
-                  </p>
-                )}
+                <p
+                  role="status"
+                  className={`text-xs text-center ${
+                    isOrderDirty
+                      ? 'text-[var(--accent-amber)] font-medium'
+                      : myAnswer
+                        ? 'text-[var(--signal-correct)]'
+                        : 'text-[var(--ink-muted)]'
+                  }`}
+                >
+                  {isOrderDirty
+                    ? 'Порядок изменён — нажмите «Обновить порядок», чтобы сохранить'
+                    : myAnswer
+                      ? 'Порядок сохранён на сервере. Можно изменить до окончания таймера.'
+                      : 'Расставьте элементы и нажмите «Подтвердить порядок»'}
+                </p>
               </div>
             )}
 
@@ -1390,7 +1423,7 @@ export default function PlayerPage() {
       {phase !== 'QUESTION' && (
         <div className="max-w-lg w-full mx-auto px-4 pb-2">
           <div className="surface-panel rounded-2xl px-3 py-2 flex items-center justify-between gap-1">
-            <span className="text-[11px] text-[var(--ink-muted)] pl-1 hidden xs:inline">
+            <span className="text-[11px] text-[var(--ink-muted)] pl-1 hidden sm:inline">
               Реакции на ТВ:
             </span>
             <div className="flex items-center justify-around flex-1 gap-1">

@@ -58,9 +58,11 @@ export default function ScreenPage() {
   const [localTheme, setLocalTheme] = useState(getSavedTheme);
   const [reactions, setReactions] = useState([]);
   const [podiumStage, setPodiumStage] = useState(3);
+  const [mediaBlocked, setMediaBlocked] = useState(false);
 
   const prevPhaseRef = useRef(null);
   const prevPlayerCountRef = useRef(0);
+  const mediaElRef = useRef(null);
 
   // Sync theme with live room (or local preview on code-entry screen)
   useEffect(() => {
@@ -115,8 +117,10 @@ export default function ScreenPage() {
     };
 
     const onClosed = () => {
+      prevPhaseRef.current = null;
       setScreenState(null);
       setActiveCode('');
+      setReactions([]);
       setError('Комната была закрыта ведущим');
     };
 
@@ -133,11 +137,12 @@ export default function ScreenPage() {
 
     const onReaction = (item) => {
       if (!item?.emoji) return;
+      const side = Math.random() < 0.5 ? 4 + Math.floor(Math.random() * 12) : 84 + Math.floor(Math.random() * 12);
       const entry = {
         ...item,
-        leftPct: 12 + Math.floor(Math.random() * 76)
+        leftPct: side
       };
-      setReactions((prev) => [...prev.slice(-18), entry]);
+      setReactions((prev) => [...prev.slice(-16), entry]);
       playSound('reaction', 'screen');
       setTimeout(() => {
         setReactions((prev) => prev.filter((r) => r.id !== entry.id));
@@ -203,6 +208,7 @@ export default function ScreenPage() {
     if (!prevKey || prevKey === curKey) return;
 
     if (screenState.phase === 'QUESTION') {
+      setReactions([]);
       playSound('questionStart', 'screen');
     } else if (screenState.phase === 'REVIEW') {
       playSound('reveal', 'screen');
@@ -252,7 +258,34 @@ export default function ScreenPage() {
     soundEnabled
   ]);
 
+  // Sync audio/video element playback with phase, pause, and browser autoplay policy
+  useEffect(() => {
+    const el = mediaElRef.current;
+    if (!el || !screenState?.question?.mediaUrl) {
+      setMediaBlocked(false);
+      return;
+    }
+    if (screenState.phase === 'REVIEW' || screenState.isPaused) {
+      el.pause();
+      return;
+    }
+    if (screenState.phase === 'QUESTION') {
+      el.muted = !soundEnabled;
+      const p = el.play?.();
+      if (p && typeof p.catch === 'function') {
+        p.then(() => setMediaBlocked(false)).catch(() => setMediaBlocked(true));
+      }
+    }
+  }, [
+    screenState?.question?.id,
+    screenState?.question?.mediaUrl,
+    screenState?.phase,
+    screenState?.isPaused,
+    soundEnabled
+  ]);
+
   function joinScreen(codeToJoin, fromUserSubmit = false) {
+    prevPhaseRef.current = null;
     const clean = String(codeToJoin || codeInput).trim();
     if (!clean) {
       setError('Введите код комнаты');
@@ -701,7 +734,7 @@ export default function ScreenPage() {
                   </span>
                 )}
                 {question.isWager && (
-                  <span className="px-3.5 py-2 rounded-2xl bg-rose-500/15 border border-rose-400/60 font-display text-sm xl:text-base text-rose-300">
+                  <span className="px-3.5 py-2 rounded-2xl bg-[var(--signal-wrong-bg)] border border-[var(--signal-wrong)]/60 font-display text-sm xl:text-base text-[var(--signal-wrong)]">
                     🎲 ВА-БАНК
                   </span>
                 )}
@@ -754,29 +787,43 @@ export default function ScreenPage() {
               )}
 
               {question.mediaUrl && (
-                <div className="lg:col-span-12 pt-2">
+                <div className="lg:col-span-12 pt-2 space-y-2">
                   {question.mediaType === 'video' ? (
                     <video
+                      ref={mediaElRef}
                       key={question.id}
                       src={question.mediaUrl}
-                      autoPlay
                       muted={!soundEnabled}
                       controls
                       className="max-h-[34vh] mx-auto rounded-2xl border border-[var(--border-hairline)] bg-black"
                     />
                   ) : (
-                    <div className="rounded-2xl bg-[var(--bg-stage)] border border-[var(--border-hairline)] px-5 py-3 flex items-center justify-center gap-4">
-                      <span className="text-sm font-medium text-[var(--accent-amber)]">
+                    <div className="rounded-2xl bg-[var(--bg-stage)] border border-[var(--border-hairline)] px-5 py-3 flex flex-wrap items-center justify-center gap-3">
+                      <span className="text-sm font-medium text-[var(--accent-amber)] shrink-0">
                         🎵 Аудиовопрос
                       </span>
                       <audio
+                        ref={mediaElRef}
                         key={question.id}
                         src={question.mediaUrl}
-                        autoPlay
                         muted={!soundEnabled}
                         controls
                         className="w-full max-w-lg"
                       />
+                    </div>
+                  )}
+                  {mediaBlocked && phase === 'QUESTION' && !screenState.isPaused && (
+                    <div className="flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          unlockAudio();
+                          mediaElRef.current?.play?.().then(() => setMediaBlocked(false)).catch(() => {});
+                        }}
+                        className="btn-tactile btn-primary rounded-xl px-4 py-2 text-sm"
+                      >
+                        ▶ Нажмите, чтобы запустить воспроизведение медиа
+                      </button>
                     </div>
                   )}
                 </div>
@@ -912,7 +959,7 @@ export default function ScreenPage() {
 
             {/* Fastest correct player callout during REVIEW */}
             {phase === 'REVIEW' && stats?.fastestCorrect && (
-              <div className="rounded-3xl bg-emerald-500/12 border border-emerald-400/40 px-6 py-3.5 text-lg xl:text-xl text-emerald-300 flex items-center justify-center gap-3">
+              <div className="rounded-3xl bg-[var(--signal-correct-bg)] border border-[var(--signal-correct)]/45 px-6 py-3.5 text-lg xl:text-xl text-[var(--signal-correct)] flex items-center justify-center gap-3">
                 <Zap className="w-6 h-6 shrink-0" />
                 <span>
                   Быстрее всех ответил(а): <strong>{stats.fastestCorrect.playerName}</strong>
@@ -960,7 +1007,7 @@ export default function ScreenPage() {
             {phase === 'FINISHED' && top3.length > 0 && (
               <div className="relative">
                 {podiumStage >= 3 && (
-                  <div className="confetti-layer" aria-hidden="true">
+                  <div className="confetti-layer-tv" aria-hidden="true">
                     {TV_CONFETTI.map((c) => (
                       <span
                         key={c.id}
@@ -1010,7 +1057,7 @@ export default function ScreenPage() {
                               ? 'var(--podium-2-bg)'
                               : 'var(--podium-3-bg)'
                         }}
-                        className={`${orderClass} rounded-3xl border-2 p-6 flex flex-col justify-between text-center shadow-xl transition-all duration-700 ${heightClass} ${
+                        className={`${orderClass} rounded-3xl border-2 p-6 flex flex-col justify-between text-center shadow-xl transition-all duration-700 motion-reduce:transition-none motion-reduce:transform-none ${heightClass} ${
                           visible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-10 scale-95'
                         }`}
                       >
@@ -1079,17 +1126,17 @@ export default function ScreenPage() {
                             {entry.name}
                           </span>
                           {phase !== 'FINISHED' && entry.rankDelta > 0 && (
-                            <span className="inline-flex items-center gap-0.5 text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 tabular-nums">
+                            <span className="inline-flex items-center gap-0.5 text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--signal-correct-bg)] text-[var(--signal-correct)] tabular-nums">
                               <ArrowUp className="w-3.5 h-3.5" />+{entry.rankDelta}
                             </span>
                           )}
                           {phase !== 'FINISHED' && entry.rankDelta < 0 && (
-                            <span className="inline-flex items-center gap-0.5 text-xs font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-400 tabular-nums">
+                            <span className="inline-flex items-center gap-0.5 text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--signal-wrong-bg)] text-[var(--signal-wrong)] tabular-nums">
                               <ArrowDown className="w-3.5 h-3.5" />{entry.rankDelta}
                             </span>
                           )}
                           {entry.streak >= 2 && (
-                            <span className="inline-flex items-center gap-0.5 text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 tabular-nums">
+                            <span className="inline-flex items-center gap-0.5 text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-amber)] tabular-nums">
                               <Flame className="w-3.5 h-3.5" />{entry.streak}
                             </span>
                           )}
@@ -1123,10 +1170,10 @@ export default function ScreenPage() {
         )}
       </main>
 
-      {/* Floating Live Emoji Reactions Layer */}
-      {reactions.length > 0 && (
+      {/* Floating Live Emoji Reactions Layer (edge lanes, hidden during QUESTION) */}
+      {phase !== 'QUESTION' && reactions.length > 0 && (
         <div
-          className="fixed inset-x-0 bottom-14 pointer-events-none z-40 overflow-hidden h-72"
+          className="fixed inset-x-0 bottom-14 pointer-events-none z-40 overflow-hidden h-96"
           aria-hidden="true"
         >
           {reactions.map((r) => (

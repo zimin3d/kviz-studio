@@ -19,11 +19,23 @@ const TEAM_COLORS = [
 
 const MAX_PLAYERS_PER_ROOM = 200;
 const MAX_TEAMS_PER_ROOM = 50;
+const MAX_ROOMS = 25;
 const MAX_TEXT_ANSWER_LEN = 200;
 const FINISHED_ROOM_TTL_MS = 6 * 60 * 60 * 1000;
+const IDLE_ROOM_TTL_MS = 12 * 60 * 60 * 1000;
+const ANSWER_COOLDOWN_MS = 200;
+const ROOM_REACTION_WINDOW_MS = 1000;
+const ROOM_MAX_REACTIONS_PER_WINDOW = 10;
+const PERSIST_DEBOUNCE_MS = 1000;
 const VALID_THEMES = new Set(['studio', 'newyear', 'velvet', 'arctic', 'paper']);
 const VALID_REACTIONS = new Set(['🔥', '👏', '😂', '🤯', '🎉', '❤️']);
 const REACTION_COOLDOWN_MS = 800;
+
+function timingSafeStrEqual(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a || '')).digest();
+  const hb = crypto.createHash('sha256').update(String(b || '')).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
 
 function normalizeTheme(theme) {
   return VALID_THEMES.has(theme) ? theme : 'studio';
@@ -63,10 +75,10 @@ function normalizeText(value) {
 
 function generateRoomCode(existingRooms) {
   for (let i = 0; i < 100; i++) {
-    const code = String(Math.floor(1000 + Math.random() * 9000));
+    const code = String(crypto.randomInt(1000, 10000));
     if (!existingRooms.has(code)) return code;
   }
-  return String(Math.floor(10000 + Math.random() * 90000));
+  return String(crypto.randomInt(10000, 100000));
 }
 
 export class GameManager {
@@ -108,9 +120,24 @@ export class GameManager {
     };
   }
 
-  persistRoom(room) {
+  persistRoom(room, immediate = false) {
     if (!this.persist || !room) return;
-    saveActiveRoom(room.code, this.serializeRoom(room));
+    if (immediate) {
+      if (room.persistHandle) {
+        clearTimeout(room.persistHandle);
+        room.persistHandle = null;
+      }
+      saveActiveRoom(room.code, this.serializeRoom(room));
+      return;
+    }
+    if (room.persistHandle) return;
+    room.persistHandle = setTimeout(() => {
+      room.persistHandle = null;
+      if (this.rooms.has(room.code)) {
+        saveActiveRoom(room.code, this.serializeRoom(room));
+      }
+    }, PERSIST_DEBOUNCE_MS);
+    room.persistHandle.unref?.();
   }
 
   restorePersistedRooms() {
@@ -174,8 +201,11 @@ export class GameManager {
   cleanupStaleRooms() {
     const now = Date.now();
     for (const [code, room] of this.rooms.entries()) {
-      const age = now - (room.finishedAt || room.createdAt);
-      if (room.phase === 'FINISHED' && age > FINISHED_ROOM_TTL_MS) {
+      const age = now - (room.finishedAt || room.lastActivityAt || room.createdAt);
+      const expired =
+        (room.phase === 'FINISHED' && age > FINISHED_ROOM_TTL_MS) ||
+        age > IDLE_ROOM_TTL_MS;
+      if (expired) {
         this.clearTimer(room);
         this.rooms.delete(code);
         if (this.persist) deleteActiveRoom(code);
@@ -184,6 +214,10 @@ export class GameManager {
   }
 
   createRoom(quiz, settings = {}) {
+    this.cleanupStaleRooms();
+    if (this.rooms.size >= MAX_ROOMS) {
+      throw new Error('Достигнут лимит одновременно открытых комнат. Закройте старые комнаты.');
+    }
     const code = generateRoomCode(this.rooms);
     const room = {
       code,
@@ -204,16 +238,20 @@ export class GameManager {
       isPaused: false,
       timerHandle: null,
       hostSyncHandle: null,
+      persistHandle: null,
+      reactionWindowStart: 0,
+      reactionWindowCount: 0,
       teams: new Map(),
       players: new Map(),
       prevPlayerRanks: new Map(),
       prevTeamRanks: new Map(),
       createdAt: Date.now(),
+      lastActivityAt: Date.now(),
       historySaved: false
     };
 
     this.rooms.set(code, room);
-    this.persistRoom(room);
+    this.persistRoom(room, true);
     return room;
   }
 
@@ -300,11 +338,12 @@ export class GameManager {
 
     if (playerId && room.players.has(playerId)) {
       const existing = room.players.get(playerId);
-      if (!secretToken || existing.secretToken !== secretToken) {
+      if (!secretToken || !timingSafeStrEqual(existing.secretToken, secretToken)) {
         throw new Error('Недействительный токен сессии — войдите в комнату заново');
       }
       existing.socketId = socketId;
       existing.connected = true;
+      room.lastActivityAt = Date.now();
       this.broadcastState(room);
       return { room, player: existing };
     }
@@ -404,13 +443,21 @@ export class GameManager {
 
   sendReaction(code, playerId, emoji) {
     const room = this.getRoom(code);
-    if (!room || !VALID_REACTIONS.has(emoji)) return false;
+    if (!room || room.phase === 'QUESTION' || !VALID_REACTIONS.has(emoji)) return false;
     const player = room.players.get(playerId);
     if (!player) return false;
     const now = Date.now();
     if (player.lastReactionAt && now - player.lastReactionAt < REACTION_COOLDOWN_MS) {
       return false;
     }
+    if (!room.reactionWindowStart || now - room.reactionWindowStart > ROOM_REACTION_WINDOW_MS) {
+      room.reactionWindowStart = now;
+      room.reactionWindowCount = 0;
+    }
+    if (room.reactionWindowCount >= ROOM_MAX_REACTIONS_PER_WINDOW) {
+      return false;
+    }
+    room.reactionWindowCount += 1;
     player.lastReactionAt = now;
     const team = player.teamId ? room.teams.get(player.teamId) : null;
     const payload = {
@@ -441,6 +488,10 @@ export class GameManager {
     if (room.hostSyncHandle) {
       clearTimeout(room.hostSyncHandle);
       room.hostSyncHandle = null;
+    }
+    if (room.persistHandle) {
+      clearTimeout(room.persistHandle);
+      room.persistHandle = null;
     }
   }
 
@@ -650,18 +701,27 @@ export class GameManager {
     const question = room.quiz.questions[room.questionIndex];
     if (!question) return;
 
+    const now = Date.now();
+    if (
+      player.lastAnswerQuestionId === question.id &&
+      player.lastAnswerAt &&
+      now - player.lastAnswerAt < ANSWER_COOLDOWN_MS
+    ) {
+      return;
+    }
+
     let sanitizedValue = value;
     if (question.type === 'single' || question.type === 'boolean') {
       const idx = Number(value);
       if (!Number.isInteger(idx) || idx < 0 || idx >= question.options.length) return;
       sanitizedValue = idx;
     } else if (question.type === 'multiple') {
-      if (!Array.isArray(value)) return;
+      if (!Array.isArray(value) || value.length > question.options.length * 2) return;
       sanitizedValue = [...new Set(value.map(Number))].filter(
         (idx) => Number.isInteger(idx) && idx >= 0 && idx < question.options.length
       );
     } else if (question.type === 'order') {
-      if (!Array.isArray(value)) return;
+      if (!Array.isArray(value) || value.length !== question.options.length) return;
       const unique = [...new Set(value.map(Number))].filter(
         (idx) => Number.isInteger(idx) && idx >= 0 && idx < question.options.length
       );
@@ -671,6 +731,10 @@ export class GameManager {
       sanitizedValue = String(value || '').trim().slice(0, MAX_TEXT_ANSWER_LEN);
       if (!sanitizedValue) return;
     }
+
+    player.lastAnswerAt = now;
+    player.lastAnswerQuestionId = question.id;
+    room.lastActivityAt = now;
 
     const currentRemaining = this.getEffectiveRemainingMs(room);
     const elapsedMs = Math.max(0, room.timeLimitMs - currentRemaining);
@@ -695,7 +759,7 @@ export class GameManager {
     player.answers[question.id] = {
       value: sanitizedValue,
       wager: sanitizedWager,
-      submittedAt: Date.now(),
+      submittedAt: now,
       elapsedMs,
       isCorrect,
       manualOverride: null,
@@ -705,10 +769,30 @@ export class GameManager {
       streakPoints
     };
 
-    // O(1) immediate confirmation to the answering player + coalesced host/screen sync
-    const pre = this.prepareBroadcastSnapshot(room);
+    // O(1) immediate confirmation to the answering player without recomputing the whole room
     if (player.connected && player.socketId) {
-      this.io.to(player.socketId).emit('player:state', this.buildPlayerState(room, player.id, pre));
+      const team = player.teamId ? room.teams.get(player.teamId) : null;
+      const lightPre = {
+        question,
+        leaderboard: { players: [], teams: [] },
+        stats: null,
+        playerById: new Map([
+          [
+            player.id,
+            {
+              id: player.id,
+              name: player.name,
+              connected: player.connected,
+              teamId: player.teamId,
+              teamName: team ? team.name : null,
+              teamColor: team ? team.color : null,
+              ...priorStats
+            }
+          ]
+        ]),
+        teamById: new Map(team ? [[team.id, { id: team.id, name: team.name, color: team.color }]] : [])
+      };
+      this.io.to(player.socketId).emit('player:state', this.buildPlayerState(room, player.id, lightPre));
     }
     this.scheduleHostAndScreenSync(room);
   }
@@ -726,12 +810,14 @@ export class GameManager {
     let changed = false;
     for (const pid of playerIds) {
       const player = room.players.get(pid);
-      const record = player?.answers?.[questionId];
+      const record = player && Object.hasOwn(player.answers, questionId) ? player.answers[questionId] : null;
       if (!record) continue;
       record.manualOverride = Boolean(isCorrect);
       record.isCorrect = Boolean(isCorrect);
+      const priorStats = this.getPlayerScore(room, player, questionId);
       const breakdown = this.computePointsBreakdown(room, question, record.isCorrect, record.elapsedMs, {
-        wager: record.wager ?? null
+        wager: record.wager ?? null,
+        priorStreak: priorStats.streak
       });
       record.pointsEarned = breakdown.pointsEarned;
       record.basePoints = breakdown.basePoints;
@@ -760,7 +846,7 @@ export class GameManager {
 
     for (const qId of orderedIds) {
       if (excludeQuestionId && qId === excludeQuestionId) continue;
-      const ans = player.answers[qId];
+      const ans = Object.hasOwn(player.answers, qId) ? player.answers[qId] : null;
       if (!ans) {
         if (answeredCount > 0) streak = 0;
         continue;
@@ -1106,7 +1192,7 @@ export class GameManager {
       clearTimeout(room.hostSyncHandle);
       room.hostSyncHandle = null;
     }
-    this.persistRoom(room);
+    this.persistRoom(room, true);
     const pre = this.prepareBroadcastSnapshot(room);
     this.io.to(`host:${room.code}`).emit('host:state', this.buildHostState(room, pre));
     this.io.to(`screen:${room.code}`).emit('screen:state', this.buildScreenState(room, pre));
