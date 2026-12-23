@@ -498,6 +498,7 @@ function seedInitialQuizzes() {
   seedBundledQuiz('cinema_quiz_10_v1', 'cinema-quiz.json');
   seedBundledQuiz('world_quiz_10_v1', 'world-quiz.json');
   seedBundledQuiz('tech_games_quiz_10_v1', 'tech-games-quiz.json');
+  seedBundledQuiz('showcase_v2_quiz_10_v1', 'showcase-v2-quiz.json');
 
   // One-time bump of short default timers on previously seeded quizzes
   if (!hasSeedRun('bump_timers_v1')) {
