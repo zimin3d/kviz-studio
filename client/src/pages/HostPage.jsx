@@ -496,8 +496,8 @@ export default function HostPage() {
   // ---- PIN AUTH SCREEN ----
   if (!authed) {
     return (
-      <div className="app-shell safe-padded-y flex flex-col justify-between px-5 max-w-md mx-auto">
-        <header className="flex items-center justify-between">
+      <div className="app-shell safe-padded-y flex flex-col justify-between px-5 max-w-md w-full mx-auto">
+        <header className="flex items-center justify-between gap-2 w-full">
           <div className="flex items-center gap-2.5">
             <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-amber)]" />
             <span className="font-display text-sm">Квиз-студия</span>
@@ -511,8 +511,8 @@ export default function HostPage() {
           </button>
         </header>
 
-        <main className="my-auto py-6 animate-stage-in">
-          <div className="surface-panel rounded-3xl p-6 space-y-5">
+        <main className="my-auto py-6 animate-stage-in w-full">
+          <div className="surface-panel rounded-3xl p-6 space-y-5 overflow-hidden">
             <div>
               <h1 className="font-display text-xl">Панель ведущего</h1>
               <p className="text-sm text-[var(--ink-muted)] mt-1.5">
@@ -525,11 +525,12 @@ export default function HostPage() {
                 <input
                   type={showPin ? 'text' : 'password'}
                   aria-label="Код доступа ведущего"
+                  size={10}
                   enterKeyHint="go"
                   value={pinInput}
                   onChange={(e) => setPinInput(e.target.value)}
                   placeholder="Введите PIN"
-                  className="input-field w-full rounded-2xl px-11 py-3.5 text-center font-display tracking-[0.2em] placeholder:font-sans placeholder:tracking-normal"
+                  className="input-field min-w-0 w-full rounded-2xl px-11 py-3.5 text-center font-display tracking-[0.2em] placeholder:font-sans placeholder:tracking-normal"
                   autoFocus
                 />
                 <button

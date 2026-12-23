@@ -372,8 +372,8 @@ export default function PlayerPage() {
   // ---- STEP 1 & 2: JOIN FLOW ----
   if (step !== 'game' || !gameState) {
     return (
-      <div className="app-shell safe-padded-y flex flex-col justify-between px-5 max-w-md mx-auto">
-        <header className="flex items-center justify-between">
+      <div className="app-shell safe-padded-y flex flex-col justify-between px-5 max-w-md w-full mx-auto">
+        <header className="flex items-center justify-between w-full">
           <div className="flex items-center gap-2.5">
             <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-amber)]" />
             <span className="font-display text-sm tracking-tight">Квиз-студия</span>
@@ -415,6 +415,7 @@ export default function PlayerPage() {
                     id="player-room-code"
                     type="text"
                     inputMode="numeric"
+                    size={6}
                     autoComplete="off"
                     autoCorrect="off"
                     enterKeyHint="go"
@@ -422,7 +423,7 @@ export default function PlayerPage() {
                     value={roomCode}
                     onChange={(e) => setRoomCode(e.target.value.replace(/\D/g, ''))}
                     placeholder="4829"
-                    className="input-field w-full rounded-2xl px-4 py-4 font-display tabular-nums text-2xl text-center tracking-[0.25em]"
+                    className="input-field min-w-0 w-full rounded-2xl px-4 py-4 font-display tabular-nums text-2xl text-center tracking-[0.25em]"
                   />
                 </div>
 

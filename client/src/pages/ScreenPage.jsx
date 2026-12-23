@@ -231,8 +231,8 @@ export default function ScreenPage() {
   // ---- CODE PROMPT VIEW ----
   if (!screenState) {
     return (
-      <div className="app-shell safe-padded-y flex flex-col justify-between px-6 sm:px-8 max-w-2xl mx-auto">
-        <header className="flex items-center justify-between gap-3">
+      <div className="app-shell safe-padded-y flex flex-col justify-between px-5 sm:px-8 max-w-2xl w-full mx-auto">
+        <header className="flex flex-wrap items-center justify-between gap-3 w-full">
           <div className="flex items-center gap-3">
             <span className="w-3 h-3 rounded-full bg-[var(--accent-amber)]" />
             <span className="font-display text-base">Квиз-студия · Экран ТВ</span>
@@ -274,22 +274,23 @@ export default function ScreenPage() {
               }}
               className="space-y-4"
             >
-              <div className="flex flex-col sm:flex-row gap-3">
+              <div className="flex flex-col sm:flex-row items-stretch gap-3">
                 <input
                   type="text"
                   aria-label="Код комнаты для ТВ-экрана"
                   inputMode="numeric"
+                  size={6}
                   maxLength={6}
                   value={codeInput}
                   onChange={(e) => setCodeInput(e.target.value.replace(/\D/g, ''))}
                   placeholder="4829"
-                  className="input-field flex-1 rounded-2xl px-5 py-4 font-display tabular-nums text-3xl text-center tracking-[0.25em]"
+                  className="input-field min-w-0 w-full sm:flex-1 rounded-2xl px-5 py-4 font-display tabular-nums text-2xl sm:text-3xl text-center tracking-[0.25em]"
                   autoFocus
                 />
                 <button
                   type="submit"
                   disabled={loading || codeInput.length < 4}
-                  className="btn-tactile btn-primary rounded-2xl px-8 py-4 text-lg disabled:opacity-45"
+                  className="btn-tactile btn-primary shrink-0 rounded-2xl px-7 py-4 text-lg whitespace-nowrap disabled:opacity-45"
                 >
                   {loading ? 'Подключаем…' : 'Показать'}
                 </button>

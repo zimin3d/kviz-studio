@@ -719,7 +719,7 @@ export default function EditorPage({ quizId }) {
                             updateQuestion({ options: next });
                           }}
                           placeholder={`Вариант ${LETTERS[idx] || idx + 1}`}
-                          className="input-field flex-1 rounded-xl px-3.5 py-2.5"
+                          className="input-field min-w-0 flex-1 rounded-xl px-3.5 py-2.5"
                         />
 
                         {activeQuestion.options.length > 2 && (
@@ -776,7 +776,7 @@ export default function EditorPage({ quizId }) {
                           updateQuestion({ correct: next });
                         }}
                         placeholder="Например, Канберра"
-                        className="input-field flex-1 rounded-xl px-3.5 py-2.5"
+                        className="input-field min-w-0 flex-1 rounded-xl px-3.5 py-2.5"
                       />
                       {activeQuestion.correct.length > 1 && (
                         <button
