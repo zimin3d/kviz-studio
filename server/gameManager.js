@@ -75,6 +75,7 @@ export class GameManager {
       timeRemainingMs: 0,
       isPaused: false,
       timerHandle: null,
+      hostSyncHandle: null,
       teams: new Map(),
       players: new Map(),
       createdAt: Date.now(),
@@ -231,6 +232,20 @@ export class GameManager {
     this.broadcastState(room);
   }
 
+  leavePlayer(code, playerId) {
+    const room = this.getRoom(code);
+    if (!room || !room.players.has(playerId)) return;
+    const player = room.players.get(playerId);
+    if (room.phase === 'LOBBY' || Object.keys(player.answers).length === 0) {
+      room.players.delete(playerId);
+      this.cleanupEmptyTeams(room);
+    } else {
+      player.connected = false;
+      player.socketId = null;
+    }
+    this.broadcastState(room);
+  }
+
   movePlayerTeam(code, playerId, teamId) {
     const room = this.getRoom(code);
     if (!room || room.settings.mode !== 'team') return;
@@ -260,6 +275,10 @@ export class GameManager {
     if (room.timerHandle) {
       clearTimeout(room.timerHandle);
       room.timerHandle = null;
+    }
+    if (room.hostSyncHandle) {
+      clearTimeout(room.hostSyncHandle);
+      room.hostSyncHandle = null;
     }
   }
 
@@ -383,13 +402,24 @@ export class GameManager {
     return false;
   }
 
-  computePoints(room, question, isCorrect, elapsedMs) {
-    if (!isCorrect) return 0;
+  computePointsBreakdown(room, question, isCorrect, elapsedMs) {
+    if (!isCorrect) return { pointsEarned: 0, basePoints: 0, speedPoints: 0 };
     const base = Number(question.points) || 100;
-    if (!room.settings.speedBonus) return base;
+    if (!room.settings.speedBonus) {
+      return { pointsEarned: base, basePoints: base, speedPoints: 0 };
+    }
     const limitMs = Math.max(1000, (question.timeLimit || 30) * 1000);
     const ratio = Math.max(0, Math.min(1, 1 - elapsedMs / limitMs));
-    return Math.round(base + base * 0.5 * ratio);
+    const speedPoints = Math.round(base * 0.5 * ratio);
+    return {
+      pointsEarned: base + speedPoints,
+      basePoints: base,
+      speedPoints
+    };
+  }
+
+  computePoints(room, question, isCorrect, elapsedMs) {
+    return this.computePointsBreakdown(room, question, isCorrect, elapsedMs).pointsEarned;
   }
 
   submitAnswer(code, playerId, value) {
@@ -423,7 +453,12 @@ export class GameManager {
     const elapsedMs = Math.max(0, room.timeLimitMs - currentRemaining);
 
     const isCorrect = this.evaluateAnswer(question, sanitizedValue);
-    const pointsEarned = this.computePoints(room, question, isCorrect, elapsedMs);
+    const { pointsEarned, basePoints, speedPoints } = this.computePointsBreakdown(
+      room,
+      question,
+      isCorrect,
+      elapsedMs
+    );
 
     player.answers[question.id] = {
       value: sanitizedValue,
@@ -431,27 +466,46 @@ export class GameManager {
       elapsedMs,
       isCorrect,
       manualOverride: null,
-      pointsEarned
+      pointsEarned,
+      basePoints,
+      speedPoints
     };
 
-    this.broadcastState(room);
+    // O(1) immediate confirmation to the answering player + coalesced host/screen sync
+    const pre = this.prepareBroadcastSnapshot(room);
+    if (player.connected && player.socketId) {
+      this.io.to(player.socketId).emit('player:state', this.buildPlayerState(room, player.id, pre));
+    }
+    this.scheduleHostAndScreenSync(room);
   }
 
   setManualOverride(code, questionId, playerId, isCorrect) {
+    this.setBatchManualOverride(code, questionId, [playerId], isCorrect);
+  }
+
+  setBatchManualOverride(code, questionId, playerIds, isCorrect) {
     const room = this.getRoom(code);
-    if (!room) return;
-    const player = room.players.get(playerId);
+    if (!room || !Array.isArray(playerIds) || !playerIds.length) return;
     const question = room.quiz.questions.find((q) => q.id === questionId);
-    if (!player || !question) return;
+    if (!question) return;
 
-    const record = player.answers[questionId];
-    if (!record) return;
+    let changed = false;
+    for (const pid of playerIds) {
+      const player = room.players.get(pid);
+      const record = player?.answers?.[questionId];
+      if (!record) continue;
+      record.manualOverride = Boolean(isCorrect);
+      record.isCorrect = Boolean(isCorrect);
+      const breakdown = this.computePointsBreakdown(room, question, record.isCorrect, record.elapsedMs);
+      record.pointsEarned = breakdown.pointsEarned;
+      record.basePoints = breakdown.basePoints;
+      record.speedPoints = breakdown.speedPoints;
+      changed = true;
+    }
 
-    record.manualOverride = Boolean(isCorrect);
-    record.isCorrect = Boolean(isCorrect);
-    record.pointsEarned = this.computePoints(room, question, record.isCorrect, record.elapsedMs);
-
-    this.broadcastState(room);
+    if (changed) {
+      this.broadcastState(room);
+    }
   }
 
   getPlayerScore(player, excludeQuestionId = null) {
@@ -578,12 +632,19 @@ export class GameManager {
     };
   }
 
-  buildHostState(room) {
+  prepareBroadcastSnapshot(room) {
     const question =
       room.questionIndex >= 0 ? room.quiz.questions[room.questionIndex] || null : null;
     const hideCurrentScore = room.phase === 'QUESTION' && question ? question.id : null;
     const leaderboard = this.buildLeaderboard(room, hideCurrentScore);
     const stats = this.buildQuestionStats(room, question);
+    const playerById = new Map(leaderboard.players.map((p) => [p.id, p]));
+    const teamById = new Map(leaderboard.teams.map((t) => [t.id, t]));
+    return { question, leaderboard, stats, playerById, teamById };
+  }
+
+  buildHostState(room, pre = null) {
+    const { question, leaderboard, stats } = pre || this.prepareBroadcastSnapshot(room);
 
     return {
       code: room.code,
@@ -602,18 +663,14 @@ export class GameManager {
     };
   }
 
-  buildPlayerState(room, playerId) {
+  buildPlayerState(room, playerId, pre = null) {
     const player = room.players.get(playerId);
     if (!player) return null;
 
-    const question =
-      room.questionIndex >= 0 ? room.quiz.questions[room.questionIndex] || null : null;
-    const hideCurrentScore = room.phase === 'QUESTION' && question ? question.id : null;
-    const leaderboard = this.buildLeaderboard(room, hideCurrentScore);
-    const meRank = leaderboard.players.find((p) => p.id === playerId);
-    const myTeam = player.teamId
-      ? leaderboard.teams.find((t) => t.id === player.teamId) || null
-      : null;
+    const snap = pre || this.prepareBroadcastSnapshot(room);
+    const { question, leaderboard, stats, playerById, teamById } = snap;
+    const meRank = playerById.get(playerId);
+    const myTeam = player.teamId ? teamById.get(player.teamId) || null : null;
 
     let safeQuestion = null;
     let myAnswer = null;
@@ -644,14 +701,15 @@ export class GameManager {
           ...(revealCorrect
             ? {
                 isCorrect: ans.isCorrect,
-                pointsEarned: ans.pointsEarned
+                pointsEarned: ans.pointsEarned,
+                basePoints: ans.basePoints ?? (ans.isCorrect ? question.points : 0),
+                speedPoints: ans.speedPoints ?? 0
               }
             : {})
         };
       }
 
       if (revealCorrect) {
-        const stats = this.buildQuestionStats(room, question);
         optionCounts = stats?.optionCounts || null;
       }
     }
@@ -684,12 +742,8 @@ export class GameManager {
     };
   }
 
-  buildScreenState(room) {
-    const question =
-      room.questionIndex >= 0 ? room.quiz.questions[room.questionIndex] || null : null;
-    const hideCurrentScore = room.phase === 'QUESTION' && question ? question.id : null;
-    const leaderboard = this.buildLeaderboard(room, hideCurrentScore);
-    const stats = this.buildQuestionStats(room, question);
+  buildScreenState(room, pre = null) {
+    const { question, leaderboard, stats } = pre || this.prepareBroadcastSnapshot(room);
     const revealCorrect = room.phase === 'REVIEW';
 
     let safeQuestion = null;
@@ -740,13 +794,28 @@ export class GameManager {
     };
   }
 
+  scheduleHostAndScreenSync(room) {
+    if (room.hostSyncHandle) return;
+    room.hostSyncHandle = setTimeout(() => {
+      room.hostSyncHandle = null;
+      const pre = this.prepareBroadcastSnapshot(room);
+      this.io.to(`host:${room.code}`).emit('host:state', this.buildHostState(room, pre));
+      this.io.to(`screen:${room.code}`).emit('screen:state', this.buildScreenState(room, pre));
+    }, 60);
+  }
+
   broadcastState(room) {
-    this.io.to(`host:${room.code}`).emit('host:state', this.buildHostState(room));
-    this.io.to(`screen:${room.code}`).emit('screen:state', this.buildScreenState(room));
+    if (room.hostSyncHandle) {
+      clearTimeout(room.hostSyncHandle);
+      room.hostSyncHandle = null;
+    }
+    const pre = this.prepareBroadcastSnapshot(room);
+    this.io.to(`host:${room.code}`).emit('host:state', this.buildHostState(room, pre));
+    this.io.to(`screen:${room.code}`).emit('screen:state', this.buildScreenState(room, pre));
 
     for (const player of room.players.values()) {
       if (player.connected && player.socketId) {
-        this.io.to(player.socketId).emit('player:state', this.buildPlayerState(room, player.id));
+        this.io.to(player.socketId).emit('player:state', this.buildPlayerState(room, player.id, pre));
       }
     }
   }

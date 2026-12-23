@@ -22,17 +22,37 @@ import { GameManager } from './gameManager.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST_PIN = String(process.env.HOST_PIN || '1234').trim();
+const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+
+function isAllowedDevOrigin(origin) {
+  if (!origin) return true;
+  try {
+    const u = new URL(origin);
+    return u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
+
+const corsOptions = {
+  origin: (origin, cb) => {
+    if (!origin || isAllowedDevOrigin(origin)) return cb(null, true);
+    return cb(null, false);
+  }
+};
 
 const app = express();
 const server = http.createServer(app);
 const io = new SocketIOServer(server, {
-  cors: { origin: '*' }
+  cors: corsOptions
 });
 
 const gameManager = new GameManager(io);
 
-app.set('trust proxy', 1);
-app.use(cors());
+if (TRUST_PROXY) {
+  app.set('trust proxy', 1);
+}
+app.use(cors(corsOptions));
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
@@ -95,41 +115,81 @@ function isPinValid(candidate) {
   return crypto.timingSafeEqual(a, b);
 }
 
-// In-memory brute-force protection for Host PIN
+// In-memory brute-force protection for Host PIN (safe against X-Forwarded-For spoofing)
 const PIN_MAX_FAILS = 5;
 const PIN_LOCK_MS = 5 * 60 * 1000;
+const GLOBAL_MAX_FAILS = 20;
+const GLOBAL_LOCK_MS = 45 * 1000;
 const pinAttempts = new Map();
+let globalPinState = { fails: 0, windowStart: Date.now(), blockedUntil: 0 };
+
+function isLoopbackIp(ip) {
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
 
 function getClientIp(reqOrSocket) {
+  // Express HTTP request
+  if (reqOrSocket.socket && typeof reqOrSocket.get === 'function') {
+    if (TRUST_PROXY) {
+      return reqOrSocket.ip || reqOrSocket.socket.remoteAddress || 'unknown';
+    }
+    return reqOrSocket.socket.remoteAddress || 'unknown';
+  }
+
+  // Socket.IO connection
+  if (TRUST_PROXY) {
+    const realIp = reqOrSocket.handshake?.headers?.['x-real-ip'];
+    if (realIp) return String(realIp).trim();
+    const xff = reqOrSocket.handshake?.headers?.['x-forwarded-for'];
+    if (xff) {
+      const parts = String(xff)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.length > 0) return parts[parts.length - 1];
+    }
+  }
   return (
-    reqOrSocket.ip ||
-    reqOrSocket.handshake?.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ||
+    reqOrSocket.conn?.remoteAddress ||
     reqOrSocket.handshake?.address ||
-    reqOrSocket.socket?.remoteAddress ||
     'unknown'
   );
 }
 
 function checkPinRateLimit(ip) {
-  const rec = pinAttempts.get(ip);
-  if (!rec) return { allowed: true };
-  if (rec.blockedUntil && Date.now() < rec.blockedUntil) {
-    const secs = Math.ceil((rec.blockedUntil - Date.now()) / 1000);
+  const now = Date.now();
+  if (globalPinState.blockedUntil && now < globalPinState.blockedUntil) {
+    const secs = Math.ceil((globalPinState.blockedUntil - now) / 1000);
     return { allowed: false, retryAfterSec: secs };
   }
-  if (rec.blockedUntil && Date.now() >= rec.blockedUntil) {
+  const rec = pinAttempts.get(ip);
+  if (!rec) return { allowed: true };
+  if (rec.blockedUntil && now < rec.blockedUntil) {
+    const secs = Math.ceil((rec.blockedUntil - now) / 1000);
+    return { allowed: false, retryAfterSec: secs };
+  }
+  if (rec.blockedUntil && now >= rec.blockedUntil) {
     pinAttempts.delete(ip);
   }
   return { allowed: true };
 }
 
 function recordPinFailure(ip) {
+  const now = Date.now();
   const rec = pinAttempts.get(ip) || { fails: 0, blockedUntil: 0 };
   rec.fails += 1;
   if (rec.fails >= PIN_MAX_FAILS) {
-    rec.blockedUntil = Date.now() + PIN_LOCK_MS;
+    rec.blockedUntil = now + PIN_LOCK_MS;
   }
   pinAttempts.set(ip, rec);
+
+  if (now - globalPinState.windowStart > PIN_LOCK_MS) {
+    globalPinState = { fails: 0, windowStart: now, blockedUntil: 0 };
+  }
+  globalPinState.fails += 1;
+  if (globalPinState.fails >= GLOBAL_MAX_FAILS) {
+    globalPinState.blockedUntil = now + GLOBAL_LOCK_MS;
+  }
 }
 
 function clearPinFailures(ip) {
@@ -212,11 +272,16 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/network-info', (req, res) => {
-  const addresses = getLocalNetworkAddresses(PORT);
+  const ip = getClientIp(req);
   const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+  const origin = `${proto}://${req.get('host')}`;
+  if (!isLoopbackIp(ip)) {
+    return res.json({ origin, lanUrl: origin, lanUrls: [] });
+  }
+  const addresses = getLocalNetworkAddresses(PORT);
   res.json({
-    origin: `${proto}://${req.get('host')}`,
-    lanUrl: addresses[0]?.url || `${proto}://${req.get('host')}`,
+    origin,
+    lanUrl: addresses[0]?.url || origin,
     lanUrls: addresses.map((a) => ({
       name: a.name,
       address: a.address,
@@ -417,6 +482,19 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('player:leave', (_payload, cb) => {
+    if (socket.data.role === 'player' && socket.data.roomCode && socket.data.playerId) {
+      const code = socket.data.roomCode;
+      const pid = socket.data.playerId;
+      socket.leave(`room:${code}`);
+      socket.data.role = null;
+      socket.data.roomCode = null;
+      socket.data.playerId = null;
+      gameManager.leavePlayer(code, pid);
+    }
+    cb?.({ ok: true });
+  });
+
   // TV / Projector big screen attaches to a room (read-only, no spoilers)
   socket.on('screen:join', ({ code }, cb) => {
     const room = gameManager.getRoom(code);
@@ -457,11 +535,12 @@ io.on('connection', (socket) => {
   });
 
   const withHostAuth = (handler) => (payload, cb) => {
-    if (!socket.data.hostAuthed) {
+    if (!socket.data.hostAuthed || !socket.data.roomCode) {
       return cb?.({ ok: false, error: 'Нет прав ведущего' });
     }
+    const boundPayload = { ...(payload || {}), code: socket.data.roomCode };
     try {
-      handler(payload || {});
+      handler(boundPayload);
       cb?.({ ok: true });
     } catch (err) {
       cb?.({ ok: false, error: err.message || 'Ошибка действия' });
@@ -485,9 +564,10 @@ io.on('connection', (socket) => {
   );
   socket.on(
     'host:override',
-    withHostAuth(({ code, questionId, playerId, isCorrect }) =>
-      gameManager.setManualOverride(code, questionId, playerId, isCorrect)
-    )
+    withHostAuth(({ code, questionId, playerId, playerIds, isCorrect }) => {
+      const ids = Array.isArray(playerIds) ? playerIds : playerId ? [playerId] : [];
+      gameManager.setBatchManualOverride(code, questionId, ids, isCorrect);
+    })
   );
 
   socket.on('disconnect', () => {

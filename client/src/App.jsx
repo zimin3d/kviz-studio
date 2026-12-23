@@ -4,6 +4,7 @@ import HostPage from './pages/HostPage.jsx';
 import EditorPage from './pages/EditorPage.jsx';
 import ScreenPage from './pages/ScreenPage.jsx';
 import { applyTheme, getSavedTheme } from './lib/themes.js';
+import { installGlobalAudioUnlock } from './lib/sound.js';
 
 export function navigate(path) {
   window.history.pushState({}, '', path);
@@ -15,6 +16,7 @@ export default function App() {
 
   useEffect(() => {
     applyTheme(getSavedTheme(), false);
+    installGlobalAudioUnlock();
   }, []);
 
   useEffect(() => {

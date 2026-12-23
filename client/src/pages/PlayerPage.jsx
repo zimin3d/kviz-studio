@@ -9,14 +9,19 @@ import {
   Pause,
   Send,
   Sparkles,
-  AlertCircle
+  AlertCircle,
+  Volume2,
+  VolumeX,
+  Zap
 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { getSocket } from '../lib/socket.js';
-import { useCountdown } from '../lib/useCountdown.js';
 import { navigate } from '../App.jsx';
 import LeaderboardView from '../components/LeaderboardView.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import { CountdownBadge, CountdownProgressBar } from '../components/CountdownWidgets.jsx';
 import { applyTheme, getSavedTheme } from '../lib/themes.js';
+import { getSoundEnabled, setSoundEnabled, playSound } from '../lib/sound.js';
 
 const SESSION_KEY = 'kviz_player_session';
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
@@ -37,10 +42,18 @@ function clearSession() {
   localStorage.removeItem(SESSION_KEY);
 }
 
+function sameMultiArray(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b)) return false;
+  const s1 = [...new Set(a.map(Number))].sort((x, y) => x - y);
+  const s2 = [...new Set(b.map(Number))].sort((x, y) => x - y);
+  return s1.length === s2.length && s1.every((v, i) => v === s2[i]);
+}
+
 export default function PlayerPage() {
   const [step, setStep] = useState('code'); // 'code' | 'profile' | 'game'
   const [roomCode, setRoomCode] = useState('');
   const [roomInfo, setRoomInfo] = useState(null);
+  const [hasRoomQuery, setHasRoomQuery] = useState(false);
   const [name, setName] = useState('');
   const [selectedTeamId, setSelectedTeamId] = useState('');
   const [creatingTeam, setCreatingTeam] = useState(false);
@@ -49,22 +62,20 @@ export default function PlayerPage() {
   const [gameState, setGameState] = useState(null);
   const [playerId, setPlayerId] = useState(null);
   const [error, setError] = useState('');
+  const [answerError, setAnswerError] = useState('');
   const [loading, setLoading] = useState(false);
   const [connected, setConnected] = useState(true);
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
+  const [soundOn, setSoundOn] = useState(() => getSoundEnabled('player'));
 
-  // Answer drafts per question
+  // Answer drafts & optimistic feedback per question
+  const [optimisticSingle, setOptimisticSingle] = useState(null);
+  const [sendingAnswer, setSendingAnswer] = useState(false);
   const [multiDraft, setMultiDraft] = useState([]);
   const [textDraft, setTextDraft] = useState('');
-  const [submittedNotice, setSubmittedNotice] = useState(false);
 
   const lastQuestionIdRef = useRef(null);
-
-  const displayMs = useCountdown(
-    gameState?.remainingMs,
-    gameState?.isPaused,
-    gameState?.phase,
-    gameState?.serverTime
-  );
+  const prevPhaseKeyRef = useRef(null);
 
   // Apply synchronized room theme (falls back to local saved theme outside room)
   useEffect(() => {
@@ -77,7 +88,9 @@ export default function PlayerPage() {
     const qId = gameState?.question?.id || null;
     if (qId !== lastQuestionIdRef.current) {
       lastQuestionIdRef.current = qId;
-      setSubmittedNotice(false);
+      setOptimisticSingle(null);
+      setSendingAnswer(false);
+      setAnswerError('');
       if (gameState?.question?.type === 'multiple') {
         setMultiDraft(Array.isArray(gameState?.myAnswer?.value) ? gameState.myAnswer.value : []);
       } else if (gameState?.question?.type === 'text') {
@@ -86,10 +99,56 @@ export default function PlayerPage() {
     }
   }, [gameState?.question?.id, gameState?.question?.type, gameState?.myAnswer?.value]);
 
+  // Clear optimistic single once server confirms it
+  useEffect(() => {
+    if (optimisticSingle !== null && gameState?.myAnswer?.value === optimisticSingle) {
+      setOptimisticSingle(null);
+    }
+  }, [gameState?.myAnswer?.value, optimisticSingle]);
+
+  // Phase transition sound cues on smartphone
+  useEffect(() => {
+    if (!gameState) return;
+    const curKey = `${gameState.phase}:${gameState.questionIndex}`;
+    const prevKey = prevPhaseKeyRef.current;
+    prevPhaseKeyRef.current = curKey;
+    if (!prevKey || prevKey === curKey) return;
+
+    if (gameState.phase === 'QUESTION') {
+      playSound('questionStart', 'player');
+    } else if (gameState.phase === 'REVIEW') {
+      if (gameState.myAnswer) {
+        playSound(gameState.myAnswer.isCorrect ? 'correct' : 'wrong', 'player');
+      } else {
+        playSound('reveal', 'player');
+      }
+    } else if (gameState.phase === 'FINISHED') {
+      playSound('fanfare', 'player');
+    }
+  }, [gameState?.phase, gameState?.questionIndex]);
+
+  // Live refresh of teams list while player is filling out profile in team mode (F8)
+  useEffect(() => {
+    if (step !== 'profile' || roomInfo?.mode !== 'team' || !roomCode) return;
+    const timer = setInterval(() => {
+      api
+        .getRoomInfo(roomCode)
+        .then((fresh) => {
+          setRoomInfo(fresh);
+          if (fresh.teams.length > 0 && !newTeamName.trim() && !selectedTeamId) {
+            setCreatingTeam(false);
+          }
+        })
+        .catch(() => {});
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [step, roomInfo?.mode, roomCode, newTeamName, selectedTeamId]);
+
   // Initial URL room param & reconnect check
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlRoom = (params.get('room') || '').trim();
+    if (urlRoom) setHasRoomQuery(true);
     const saved = loadSession();
 
     if (saved?.code && saved?.playerId && saved?.secretToken && (!urlRoom || urlRoom === saved.code)) {
@@ -201,11 +260,7 @@ export default function PlayerPage() {
       const info = await api.getRoomInfo(clean);
       setRoomInfo(info);
       setRoomCode(info.code);
-      if (info.mode === 'team' && info.teams.length === 0) {
-        setCreatingTeam(true);
-      } else {
-        setCreatingTeam(false);
-      }
+      setCreatingTeam(info.mode === 'team' && info.teams.length === 0);
       setStep('profile');
     } catch (err) {
       setError(err.message || 'Комната не найдена');
@@ -250,68 +305,90 @@ export default function PlayerPage() {
           secretToken: res.secretToken,
           name: name.trim()
         });
+        playSound('join', 'player');
         setStep('game');
       }
     );
   }
 
-  function leaveRoom() {
+  function confirmLeaveRoom() {
+    setConfirmLeaveOpen(false);
+    const socket = getSocket();
+    socket.emit('player:leave', {});
     clearSession();
     setGameState(null);
     setPlayerId(null);
     setRoomInfo(null);
+    setHasRoomQuery(false);
     setStep('code');
     window.history.replaceState({}, '', '/');
   }
 
   function sendAnswer(value) {
     if (!gameState || gameState.phase !== 'QUESTION' || gameState.isPaused) return;
+    setAnswerError('');
+    setSendingAnswer(true);
+    if (gameState.question?.type === 'single') {
+      setOptimisticSingle(value);
+    }
+    playSound('lockIn', 'player');
+
     const socket = getSocket();
-    socket.emit(
-      'player:answer',
-      { code: gameState.code, playerId, value },
-      (res) => {
-        if (res?.ok) {
-          setSubmittedNotice(true);
-        }
+    let settled = false;
+    const timeoutId = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      setSendingAnswer(false);
+      setOptimisticSingle(null);
+      setAnswerError('Нет ответа от сервера — проверьте интернет и нажмите ещё раз');
+    }, 3500);
+
+    socket.emit('player:answer', { code: gameState.code, playerId, value }, (res) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      setSendingAnswer(false);
+      if (!res?.ok) {
+        setOptimisticSingle(null);
+        setAnswerError(res?.error || 'Не удалось отправить ответ');
       }
-    );
+    });
   }
 
   function toggleMultiOption(idx) {
+    setAnswerError('');
     setMultiDraft((prev) =>
       prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
     );
   }
 
+  function togglePlayerSound() {
+    const next = !soundOn;
+    setSoundOn(next);
+    setSoundEnabled('player', next);
+    if (next) playSound('lockIn', 'player');
+  }
+
   // ---- STEP 1 & 2: JOIN FLOW ----
   if (step !== 'game' || !gameState) {
     return (
-      <div className="app-shell flex flex-col justify-between px-5 py-6 max-w-md mx-auto">
+      <div className="app-shell safe-padded-y flex flex-col justify-between px-5 max-w-md mx-auto">
         <header className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-amber)]" />
             <span className="font-display text-sm tracking-tight">Квиз-студия</span>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => navigate('/screen')}
-              className="text-xs text-[var(--ink-muted)] underline underline-offset-4 py-1 px-2"
-            >
-              Экран ТВ
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/host')}
-              className="text-xs text-[var(--ink-muted)] underline underline-offset-4 py-1 px-2"
-            >
-              Я ведущий
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={togglePlayerSound}
+            aria-label={soundOn ? 'Выключить звук' : 'Включить звук'}
+            className="btn-tactile surface-panel rounded-xl w-10 h-10 flex items-center justify-center text-[var(--ink-muted)]"
+          >
+            {soundOn ? <Volume2 className="w-4 h-4 text-[var(--accent-amber)]" /> : <VolumeX className="w-4 h-4" />}
+          </button>
         </header>
 
-        <main className="my-auto py-8 animate-stage-in">
+        <main className="my-auto py-6 animate-stage-in">
           {step === 'code' ? (
             <div className="space-y-6">
               <div>
@@ -319,7 +396,7 @@ export default function PlayerPage() {
                   Подключиться к игре
                 </h1>
                 <p className="text-sm text-[var(--ink-muted)] mt-2">
-                  Введите код комнаты, который назвал ведущий, или перейдите по его ссылке.
+                  Введите код комнаты с экрана или перейдите по QR-ссылке ведущего.
                 </p>
               </div>
 
@@ -331,8 +408,11 @@ export default function PlayerPage() {
                 className="space-y-4"
               >
                 <div>
-                  <label className="block text-xs text-[var(--ink-muted)] mb-2">Код комнаты</label>
+                  <label htmlFor="player-room-code" className="block text-xs text-[var(--ink-muted)] mb-2">
+                    Код комнаты
+                  </label>
                   <input
+                    id="player-room-code"
                     type="text"
                     inputMode="numeric"
                     autoComplete="off"
@@ -342,12 +422,15 @@ export default function PlayerPage() {
                     value={roomCode}
                     onChange={(e) => setRoomCode(e.target.value.replace(/\D/g, ''))}
                     placeholder="4829"
-                    className="input-field w-full rounded-2xl px-4 py-4 font-display text-2xl text-center tracking-[0.25em]"
+                    className="input-field w-full rounded-2xl px-4 py-4 font-display tabular-nums text-2xl text-center tracking-[0.25em]"
                   />
                 </div>
 
                 {error && (
-                  <div className="flex items-center gap-2 text-sm text-[var(--signal-wrong)] bg-[var(--signal-wrong-bg)] border border-[var(--signal-wrong)]/30 rounded-xl px-3.5 py-2.5">
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 text-sm text-[var(--signal-wrong)] bg-[var(--signal-wrong-bg)] border border-[var(--signal-wrong)]/30 rounded-xl px-3.5 py-2.5"
+                  >
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{error}</span>
                   </div>
@@ -371,7 +454,7 @@ export default function PlayerPage() {
                     setStep('code');
                     setError('');
                   }}
-                  className="text-xs text-[var(--ink-muted)] mb-3 inline-block"
+                  className="text-xs text-[var(--ink-muted)] py-1.5 mb-2 inline-block min-h-[36px]"
                 >
                   ← Другой код ({roomInfo?.code})
                 </button>
@@ -380,15 +463,18 @@ export default function PlayerPage() {
                 </h1>
                 <p className="text-sm text-[var(--ink-muted)] mt-1.5">
                   {roomInfo?.mode === 'team'
-                    ? 'Командная игра — укажите имя и выберите или создайте команду.'
+                    ? 'Командная игра — укажите имя и выберите команду (список обновляется автоматически).'
                     : 'Индивидуальная игра — представьтесь, чтобы войти в лобби.'}
                 </p>
               </div>
 
               <form onSubmit={handleJoinGame} className="space-y-5">
                 <div>
-                  <label className="block text-xs text-[var(--ink-muted)] mb-2">Ваше имя</label>
+                  <label htmlFor="player-name-input" className="block text-xs text-[var(--ink-muted)] mb-2">
+                    Ваше имя
+                  </label>
                   <input
+                    id="player-name-input"
                     type="text"
                     maxLength={32}
                     enterKeyHint={roomInfo?.mode === 'team' ? 'next' : 'go'}
@@ -403,7 +489,7 @@ export default function PlayerPage() {
                 {roomInfo?.mode === 'team' && (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
-                      <label className="text-xs text-[var(--ink-muted)]">Команда</label>
+                      <span className="text-xs text-[var(--ink-muted)]">Команда</span>
                       {roomInfo.teams.length > 0 && (
                         <button
                           type="button"
@@ -411,7 +497,7 @@ export default function PlayerPage() {
                             setCreatingTeam((v) => !v);
                             setSelectedTeamId('');
                           }}
-                          className="text-xs text-[var(--accent-amber)] font-medium flex items-center gap-1"
+                          className="text-xs text-[var(--accent-amber)] font-medium py-1 px-2 min-h-[36px] flex items-center gap-1"
                         >
                           {creatingTeam ? 'Выбрать существующую' : '+ Создать новую'}
                         </button>
@@ -419,7 +505,7 @@ export default function PlayerPage() {
                     </div>
 
                     {!creatingTeam && roomInfo.teams.length > 0 ? (
-                      <div className="grid grid-cols-1 gap-2">
+                      <div className="grid grid-cols-1 gap-2 max-h-56 overflow-y-auto pr-0.5">
                         {roomInfo.teams.map((t) => {
                           const active = selectedTeamId === t.id;
                           return (
@@ -427,7 +513,7 @@ export default function PlayerPage() {
                               key={t.id}
                               type="button"
                               onClick={() => setSelectedTeamId(t.id)}
-                              className={`btn-tactile flex items-center justify-between rounded-2xl px-4 py-3.5 border text-left ${
+                              className={`btn-tactile flex items-center justify-between rounded-2xl px-4 py-3.5 border text-left min-h-[52px] ${
                                 active
                                   ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)]'
                                   : 'surface-panel'
@@ -451,12 +537,13 @@ export default function PlayerPage() {
                       <div className="relative">
                         <input
                           type="text"
+                          aria-label="Название новой команды"
                           maxLength={32}
                           enterKeyHint="go"
                           value={newTeamName}
                           onChange={(e) => setNewTeamName(e.target.value)}
                           placeholder="Название новой команды"
-                          className="input-field w-full rounded-2xl px-4 py-3.5"
+                          className="input-field w-full rounded-2xl px-4 py-3.5 pr-10"
                         />
                         <Plus className="w-4 h-4 text-[var(--ink-muted)] absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                       </div>
@@ -465,7 +552,10 @@ export default function PlayerPage() {
                 )}
 
                 {error && (
-                  <div className="flex items-center gap-2 text-sm text-[var(--signal-wrong)] bg-[var(--signal-wrong-bg)] border border-[var(--signal-wrong)]/30 rounded-xl px-3.5 py-2.5">
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 text-sm text-[var(--signal-wrong)] bg-[var(--signal-wrong-bg)] border border-[var(--signal-wrong)]/30 rounded-xl px-3.5 py-2.5"
+                  >
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{error}</span>
                   </div>
@@ -483,8 +573,28 @@ export default function PlayerPage() {
           )}
         </main>
 
-        <footer className="text-center text-xs text-[var(--ink-subtle)]">
-          Работает прямо в браузере смартфона
+        <footer className="space-y-2 text-center">
+          {!hasRoomQuery && step === 'code' && (
+            <div className="flex items-center justify-center gap-4">
+              <button
+                type="button"
+                onClick={() => navigate('/screen')}
+                className="text-xs text-[var(--ink-muted)] underline underline-offset-4 px-3 py-2 min-h-[40px]"
+              >
+                Экран для ТВ
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/host')}
+                className="text-xs text-[var(--ink-muted)] underline underline-offset-4 px-3 py-2 min-h-[40px]"
+              >
+                Панель ведущего
+              </button>
+            </div>
+          )}
+          <div className="text-xs text-[var(--ink-subtle)]">
+            Работает прямо в браузере смартфона
+          </div>
         </footer>
       </div>
     );
@@ -492,23 +602,27 @@ export default function PlayerPage() {
 
   // ---- STEP 3: LIVE GAME VIEWS ----
   const { phase, question, myAnswer, me, myTeam, settings, totalQuestions, questionIndex } = gameState;
-  const secondsLeft = Math.ceil(displayMs / 1000);
-  const progressPct =
-    gameState.timeLimitMs > 0 ? Math.max(0, Math.min(100, (displayMs / gameState.timeLimitMs) * 100)) : 0;
-  const isLowTime = phase === 'QUESTION' && secondsLeft <= 5 && !gameState.isPaused;
+  const effectiveSingleChoice =
+    optimisticSingle !== null ? optimisticSingle : myAnswer?.value;
+  const isMultiDirty =
+    question?.type === 'multiple' &&
+    Boolean(myAnswer) &&
+    !sameMultiArray(multiDraft, myAnswer.value);
+  const isTextDirty =
+    question?.type === 'text' &&
+    Boolean(myAnswer) &&
+    textDraft.trim() !== String(myAnswer.value || '').trim();
 
   return (
     <div className="app-shell flex flex-col max-w-lg mx-auto">
       {/* Top status bar */}
       <header className="sticky top-0 z-20 surface-header backdrop-blur border-b border-[var(--border-hairline)]">
-        <div className="px-4 py-3 flex items-center justify-between gap-3">
-          <div className="min-w-0">
+        <div className="px-4 py-3 flex items-center justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <span className="font-medium text-sm truncate">{me?.name}</span>
               {myTeam && (
-                <span
-                  className="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-[var(--bg-panel)] border border-[var(--border-hairline)] truncate max-w-[130px]"
-                >
+                <span className="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-full bg-[var(--bg-panel)] border border-[var(--border-hairline)] truncate max-w-[130px]">
                   <span
                     className="w-2 h-2 rounded-full shrink-0"
                     style={{ backgroundColor: myTeam.color }}
@@ -526,44 +640,52 @@ export default function PlayerPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            {phase === 'QUESTION' && (
-              <div
-                className={`font-display tabular-nums text-base px-3 py-1 rounded-xl flex items-center gap-1.5 ${
-                  gameState.isPaused
-                    ? 'bg-[var(--bg-elevated)] text-[var(--ink-muted)]'
-                    : isLowTime
-                      ? 'bg-[var(--signal-wrong-bg)] text-[var(--signal-wrong)]'
-                      : 'bg-[var(--bg-panel)] text-[var(--accent-amber)]'
-                }`}
-              >
-                {gameState.isPaused ? <Pause className="w-3.5 h-3.5" /> : <Clock className="w-3.5 h-3.5" />}
-                <span>{secondsLeft}</span>
-              </div>
-            )}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <CountdownBadge
+              remainingMs={gameState.remainingMs}
+              isPaused={gameState.isPaused}
+              phase={phase}
+              serverTime={gameState.serverTime}
+              questionId={question?.id}
+              size="sm"
+              soundSurface="player"
+              fullTick={false}
+            />
 
             <div className="text-right">
-              <div className="font-display tabular-nums text-sm text-[var(--ink-primary)]">{me?.score ?? 0}</div>
+              <div className="font-display tabular-nums text-sm text-[var(--ink-primary)]">
+                {me?.score ?? 0}
+              </div>
               <div className="text-[10px] text-[var(--ink-muted)]">очков</div>
             </div>
+
+            <button
+              type="button"
+              onClick={togglePlayerSound}
+              aria-label={soundOn ? 'Выключить звук' : 'Включить звук'}
+              className="btn-tactile surface-panel rounded-xl w-9 h-9 flex items-center justify-center text-[var(--ink-muted)]"
+            >
+              {soundOn ? (
+                <Volume2 className="w-4 h-4 text-[var(--accent-amber)]" />
+              ) : (
+                <VolumeX className="w-4 h-4" />
+              )}
+            </button>
           </div>
         </div>
 
-        {/* Thin timer progress bar */}
-        {phase === 'QUESTION' && (
-          <div className="h-1 bg-[var(--bg-panel)] w-full overflow-hidden">
-            <div
-              className="h-full transition-[width] duration-100 ease-linear"
-              style={{
-                width: `${progressPct}%`,
-                backgroundColor: isLowTime ? 'var(--signal-wrong)' : 'var(--accent-amber)'
-              }}
-            />
-          </div>
-        )}
+        {/* GPU-composited timer progress bar */}
+        <CountdownProgressBar
+          remainingMs={gameState.remainingMs}
+          timeLimitMs={gameState.timeLimitMs}
+          isPaused={gameState.isPaused}
+          phase={phase}
+          serverTime={gameState.serverTime}
+          heightClass="h-1"
+        />
 
         {!connected && (
-          <div className="bg-[var(--signal-wrong-bg)] text-[var(--ink-primary)] text-xs text-center py-1.5 px-3">
+          <div role="alert" className="bg-[var(--signal-wrong-bg)] text-[var(--ink-primary)] text-xs text-center py-1.5 px-3">
             Потеряна связь с сервером — переподключаемся…
           </div>
         )}
@@ -583,9 +705,17 @@ export default function PlayerPage() {
                 Ждём, пока ведущий запустит первый вопрос. Не закрывайте вкладку.
               </p>
 
-              <div className="pt-2 flex items-center justify-center gap-2 text-sm text-[var(--ink-primary)]">
-                <Users className="w-4 h-4 text-[var(--ink-muted)]" />
-                <span>Участников в лобби: {gameState.lobbyCount}</span>
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-3 text-sm text-[var(--ink-primary)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-[var(--ink-muted)]" />
+                  Участников: {gameState.lobbyCount}
+                </span>
+                {settings.speedBonus && (
+                  <span className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] text-[var(--accent-amber)]">
+                    <Zap className="w-3.5 h-3.5" />
+                    До +50% за скорость
+                  </span>
+                )}
               </div>
             </div>
 
@@ -614,8 +744,8 @@ export default function PlayerPage() {
 
             <button
               type="button"
-              onClick={leaveRoom}
-              className="btn-tactile btn-secondary w-full rounded-2xl py-3 text-sm text-[var(--ink-muted)] flex items-center justify-center gap-2"
+              onClick={() => setConfirmLeaveOpen(true)}
+              className="btn-tactile btn-secondary w-full rounded-2xl py-3.5 text-sm text-[var(--ink-muted)] flex items-center justify-center gap-2 min-h-[48px]"
             >
               <LogOut className="w-4 h-4" />
               Выйти из комнаты
@@ -624,7 +754,7 @@ export default function PlayerPage() {
         )}
 
         {phase === 'QUESTION' && question && (
-          <div className="space-y-5 flex-1 flex flex-col animate-stage-in">
+          <div className="space-y-4 flex-1 flex flex-col animate-stage-in">
             {gameState.isPaused && (
               <div className="rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent-amber)]/40 px-4 py-3 text-sm text-[var(--accent-amber)] flex items-center gap-2">
                 <Pause className="w-4 h-4 shrink-0" />
@@ -632,7 +762,17 @@ export default function PlayerPage() {
               </div>
             )}
 
-            <div className="surface-panel rounded-3xl p-5 space-y-4">
+            {answerError && (
+              <div
+                role="alert"
+                className="rounded-2xl bg-[var(--signal-wrong-bg)] border border-[var(--signal-wrong)]/40 px-4 py-3 text-xs text-[var(--signal-wrong)] flex items-center gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{answerError}</span>
+              </div>
+            )}
+
+            <div className="surface-panel rounded-3xl p-5 space-y-3.5">
               <div className="flex items-center justify-between text-xs text-[var(--ink-muted)]">
                 <span>
                   {question.type === 'single'
@@ -641,7 +781,9 @@ export default function PlayerPage() {
                       ? 'Выберите все верные варианты'
                       : 'Введите текстовый ответ'}
                 </span>
-                <span>{question.points} б.</span>
+                <span className="tabular-nums">
+                  {question.points} б.{settings.speedBonus ? ' + скорость' : ''}
+                </span>
               </div>
 
               <h2 className="text-lg sm:text-xl font-semibold leading-snug">
@@ -653,7 +795,7 @@ export default function PlayerPage() {
                   <img
                     src={question.imageUrl}
                     alt="Иллюстрация к вопросу"
-                    className="w-full max-h-60 object-contain mx-auto"
+                    className="w-full max-h-44 sm:max-h-60 object-contain mx-auto"
                   />
                 </div>
               )}
@@ -663,14 +805,16 @@ export default function PlayerPage() {
             {question.type === 'single' && (
               <div className="space-y-2.5">
                 {question.options.map((opt, idx) => {
-                  const selected = myAnswer?.value === idx;
+                  const selected = effectiveSingleChoice === idx;
+                  const confirmed = myAnswer?.value === idx;
                   return (
                     <button
                       key={idx}
                       type="button"
                       disabled={gameState.isPaused}
                       onClick={() => sendAnswer(idx)}
-                      className={`btn-tactile option-card w-full min-h-[58px] rounded-2xl px-4 py-3.5 border text-left flex items-center gap-3.5 ${
+                      style={{ animationDelay: `${idx * 35}ms` }}
+                      className={`animate-stage-in btn-tactile option-card w-full min-h-[58px] rounded-2xl px-4 py-3.5 border text-left flex items-center gap-3.5 ${
                         selected
                           ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)] text-[var(--ink-primary)]'
                           : 'surface-panel text-[var(--ink-primary)]'
@@ -686,13 +830,21 @@ export default function PlayerPage() {
                         {LETTERS[idx] || idx + 1}
                       </span>
                       <span className="text-base leading-snug flex-1">{opt}</span>
-                      {selected && <Check className="w-5 h-5 text-[var(--accent-amber)] shrink-0" />}
+                      {selected && (
+                        <Check
+                          className={`w-5 h-5 text-[var(--accent-amber)] shrink-0 ${
+                            sendingAnswer && !confirmed ? 'opacity-50' : ''
+                          }`}
+                        />
+                      )}
                     </button>
                   );
                 })}
-                {myAnswer && (
-                  <p className="text-xs text-center text-[var(--ink-muted)] pt-1">
-                    Ответ принят. Можно изменить до окончания таймера.
+                {(myAnswer || sendingAnswer) && (
+                  <p role="status" className="text-xs text-center text-[var(--ink-muted)] pt-1">
+                    {sendingAnswer && optimisticSingle !== myAnswer?.value
+                      ? 'Отправляем ответ…'
+                      : 'Ответ принят. Можно изменить до окончания таймера.'}
                   </p>
                 )}
               </div>
@@ -710,7 +862,8 @@ export default function PlayerPage() {
                         type="button"
                         disabled={gameState.isPaused}
                         onClick={() => toggleMultiOption(idx)}
-                        className={`btn-tactile option-card w-full min-h-[58px] rounded-2xl px-4 py-3.5 border text-left flex items-center gap-3.5 ${
+                        style={{ animationDelay: `${idx * 35}ms` }}
+                        className={`animate-stage-in btn-tactile option-card w-full min-h-[58px] rounded-2xl px-4 py-3.5 border text-left flex items-center gap-3.5 ${
                           checked
                             ? 'bg-[var(--accent-surface)] border-[var(--accent-amber)]'
                             : 'surface-panel'
@@ -733,17 +886,28 @@ export default function PlayerPage() {
 
                 <button
                   type="button"
-                  disabled={gameState.isPaused || multiDraft.length === 0}
+                  disabled={gameState.isPaused || multiDraft.length === 0 || sendingAnswer}
                   onClick={() => sendAnswer(multiDraft)}
                   className="btn-tactile btn-primary w-full rounded-2xl py-4 text-base flex items-center justify-center gap-2 disabled:opacity-45"
                 >
                   <Send className="w-4 h-4" />
-                  {myAnswer ? 'Обновить ответ' : 'Отправить ответ'}
+                  {sendingAnswer
+                    ? 'Отправляем…'
+                    : myAnswer
+                      ? 'Обновить ответ'
+                      : 'Отправить ответ'}
                 </button>
 
-                {submittedNotice && (
-                  <p className="text-xs text-center text-[var(--signal-correct)]">
-                    Ответ сохранён
+                {myAnswer && (
+                  <p
+                    role="status"
+                    className={`text-xs text-center font-medium ${
+                      isMultiDirty ? 'text-[var(--accent-amber)]' : 'text-[var(--signal-correct)]'
+                    }`}
+                  >
+                    {isMultiDirty
+                      ? 'Вы изменили выбор — нажмите «Обновить ответ»'
+                      : 'Ответ сохранён на сервере'}
                   </p>
                 )}
               </div>
@@ -760,24 +924,44 @@ export default function PlayerPage() {
               >
                 <input
                   type="text"
+                  aria-label="Ваш текстовый ответ"
                   enterKeyHint="send"
                   disabled={gameState.isPaused}
                   value={textDraft}
-                  onChange={(e) => setTextDraft(e.target.value)}
+                  onFocus={(e) => {
+                    setTimeout(() => {
+                      e.target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }, 220);
+                  }}
+                  onChange={(e) => {
+                    setAnswerError('');
+                    setTextDraft(e.target.value);
+                  }}
                   placeholder="Напишите ваш ответ…"
                   className="input-field w-full rounded-2xl px-4 py-4"
                 />
                 <button
                   type="submit"
-                  disabled={gameState.isPaused || !textDraft.trim()}
+                  disabled={gameState.isPaused || !textDraft.trim() || sendingAnswer}
                   className="btn-tactile btn-primary w-full rounded-2xl py-4 text-base flex items-center justify-center gap-2 disabled:opacity-45"
                 >
                   <Send className="w-4 h-4" />
-                  {myAnswer ? 'Обновить ответ' : 'Отправить ответ'}
+                  {sendingAnswer
+                    ? 'Отправляем…'
+                    : myAnswer
+                      ? 'Обновить ответ'
+                      : 'Отправить ответ'}
                 </button>
                 {myAnswer && (
-                  <p className="text-xs text-center text-[var(--signal-correct)]">
-                    Ваш текущий ответ: «{myAnswer.value}»
+                  <p
+                    role="status"
+                    className={`text-xs text-center font-medium ${
+                      isTextDirty ? 'text-[var(--accent-amber)]' : 'text-[var(--signal-correct)]'
+                    }`}
+                  >
+                    {isTextDirty
+                      ? `Текст изменён — нажмите «Обновить ответ» (сейчас: «${myAnswer.value}»)`
+                      : `Ответ сохранён: «${myAnswer.value}»`}
                   </p>
                 )}
               </form>
@@ -792,31 +976,39 @@ export default function PlayerPage() {
               <div
                 className={`rounded-3xl p-5 border flex items-center justify-between gap-3 ${
                   myAnswer.isCorrect
-                    ? 'bg-[var(--signal-correct-bg)] border-[var(--signal-correct)]/50'
-                    : 'bg-[var(--signal-wrong-bg)] border-[var(--signal-wrong)]/50'
+                    ? 'bg-[var(--signal-correct-bg)] border-[var(--signal-correct)]/60'
+                    : 'bg-[var(--signal-wrong-bg)] border-[var(--signal-wrong)]/60'
                 }`}
               >
                 <div className="flex items-center gap-3">
                   <div
                     className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
-                      myAnswer.isCorrect ? 'bg-[var(--signal-correct)] text-[var(--signal-correct-ink)]' : 'bg-[var(--signal-wrong)] text-white'
+                      myAnswer.isCorrect
+                        ? 'bg-[var(--signal-correct)] text-[var(--signal-correct-ink)]'
+                        : 'bg-[var(--signal-wrong)] text-[var(--signal-wrong-ink)]'
                     }`}
                   >
-                    {myAnswer.isCorrect ? <Check className="w-6 h-6 stroke-[2.5]" /> : <X className="w-6 h-6 stroke-[2.5]" />}
+                    {myAnswer.isCorrect ? (
+                      <Check className="w-6 h-6 stroke-[2.5]" />
+                    ) : (
+                      <X className="w-6 h-6 stroke-[2.5]" />
+                    )}
                   </div>
                   <div>
                     <div className="font-display text-base">
                       {myAnswer.isCorrect ? 'Верно!' : 'Неверно'}
                     </div>
-                    <div className="text-xs text-[var(--ink-muted)] mt-0.5">
+                    <div className="text-xs text-[var(--ink-muted)] mt-0.5 tabular-nums">
                       {myAnswer.isCorrect
-                        ? `+${myAnswer.pointsEarned} баллов`
+                        ? myAnswer.speedPoints > 0
+                          ? `+${myAnswer.pointsEarned} б. (${myAnswer.basePoints} + ${myAnswer.speedPoints} за скорость)`
+                          : `+${myAnswer.pointsEarned} баллов`
                         : '0 баллов за этот вопрос'}
                     </div>
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="font-display text-lg">#{me?.rank}</div>
+                  <div className="font-display tabular-nums text-lg">#{me?.rank}</div>
                   <div className="text-[11px] text-[var(--ink-muted)]">место</div>
                 </div>
               </div>
@@ -849,9 +1041,9 @@ export default function PlayerPage() {
                         key={idx}
                         className={`rounded-2xl px-4 py-3 border flex items-center justify-between gap-3 ${
                           isRight
-                            ? 'bg-[var(--signal-correct-bg)] border-[var(--signal-correct)]/60'
+                            ? 'bg-[var(--signal-correct-bg)] border-[var(--signal-correct)]'
                             : picked
-                              ? 'bg-[var(--signal-wrong-bg)] border-[var(--signal-wrong)]/50'
+                              ? 'bg-[var(--signal-wrong-bg)] border-[var(--signal-wrong)]/60'
                               : 'bg-[var(--bg-input)] border-[var(--border-hairline)]'
                         }`}
                       >
@@ -862,7 +1054,7 @@ export default function PlayerPage() {
                           <span className="text-sm leading-snug">{opt}</span>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs text-[var(--ink-muted)]">{count}</span>
+                          <span className="text-xs tabular-nums text-[var(--ink-muted)]">{count}</span>
                           {isRight && <Check className="w-4 h-4 text-[var(--signal-correct)]" />}
                           {!isRight && picked && <X className="w-4 h-4 text-[var(--signal-wrong)]" />}
                         </div>
@@ -878,7 +1070,7 @@ export default function PlayerPage() {
                       <div className="mt-0.5 font-medium">{String(myAnswer.value)}</div>
                     </div>
                   )}
-                  <div className="rounded-2xl px-4 py-3 bg-[var(--signal-correct-bg)] border border-[var(--signal-correct)]/50">
+                  <div className="rounded-2xl px-4 py-3 bg-[var(--signal-correct-bg)] border border-[var(--signal-correct)]">
                     <div className="text-xs text-[var(--signal-correct)]">Правильный ответ</div>
                     <div className="mt-0.5 font-medium">
                       {(question.correct || []).join(' / ')}
@@ -912,15 +1104,17 @@ export default function PlayerPage() {
             {phase === 'FINISHED' && me && (
               <div className="surface-panel rounded-3xl p-4 grid grid-cols-3 gap-2 text-center">
                 <div>
-                  <div className="font-display text-lg text-[var(--accent-amber)]">#{me.rank}</div>
+                  <div className="font-display tabular-nums text-lg text-[var(--accent-amber)]">
+                    #{me.rank}
+                  </div>
                   <div className="text-[11px] text-[var(--ink-muted)]">Ваше место</div>
                 </div>
                 <div>
-                  <div className="font-display text-lg">{me.score}</div>
+                  <div className="font-display tabular-nums text-lg">{me.score}</div>
                   <div className="text-[11px] text-[var(--ink-muted)]">Очков</div>
                 </div>
                 <div>
-                  <div className="font-display text-lg">
+                  <div className="font-display tabular-nums text-lg">
                     {me.correctCount}/{totalQuestions}
                   </div>
                   <div className="text-[11px] text-[var(--ink-muted)]">Верно</div>
@@ -940,8 +1134,8 @@ export default function PlayerPage() {
             {phase === 'FINISHED' && (
               <button
                 type="button"
-                onClick={leaveRoom}
-                className="btn-tactile btn-secondary w-full rounded-2xl py-3.5 text-sm"
+                onClick={confirmLeaveRoom}
+                className="btn-tactile btn-secondary w-full rounded-2xl py-3.5 text-sm min-h-[48px]"
               >
                 Выйти на главный экран
               </button>
@@ -949,6 +1143,15 @@ export default function PlayerPage() {
           </div>
         )}
       </main>
+
+      <ConfirmDialog
+        open={confirmLeaveOpen}
+        title="Выйти из комнаты?"
+        description="Вы покинете текущее лобби. Вернуться можно будет по коду комнаты."
+        confirmLabel="Выйти"
+        onConfirm={confirmLeaveRoom}
+        onCancel={() => setConfirmLeaveOpen(false)}
+      />
     </div>
   );
 }

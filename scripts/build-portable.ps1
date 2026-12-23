@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Version = 'v1.4.0'
+  [string]$Version = 'v1.5.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -85,6 +85,10 @@ if (Test-Path $ZipOut) { Remove-Item $ZipOut -Force }
 Write-Host "[4/5] Упаковываем архив $ZipOut..." -ForegroundColor Cyan
 tar.exe -a -c -f $ZipOut -C $ReleaseDir 'kviz-studio'
 
+$ZipHash = (Get-FileHash -Path $ZipOut -Algorithm SHA256).Hash.ToLower()
+$SumsFile = Join-Path $ReleaseDir 'SHA256SUMS.txt'
+[System.IO.File]::WriteAllText($SumsFile, "$ZipHash  kviz-studio-$Version-win-x64.zip`n")
+
 $ZipInfo = Get-Item $ZipOut
 $SizeMb = [Math]::Round($ZipInfo.Length / 1MB, 2)
-Write-Host "[5/5] Готово! Архив: $ZipOut ($SizeMb МБ)" -ForegroundColor Green
+Write-Host "[5/5] Готово! Архив: $ZipOut ($SizeMb МБ, SHA256: $ZipHash)" -ForegroundColor Green

@@ -13,6 +13,11 @@ $CurrentVersion = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).
 Write-Host "=== Обновление Квиз-студии ===" -ForegroundColor Yellow
 Write-Host "Текущая версия: $CurrentVersion"
 
+if ($Repo -notmatch '^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$') {
+  Write-Host "Некорректное имя репозитория: $Repo" -ForegroundColor Red
+  exit 1
+}
+
 $ApiUrl = "https://api.github.com/repos/$Repo/releases/latest"
 try {
   $Release = Invoke-RestMethod -Uri $ApiUrl -Headers @{ 'User-Agent' = 'KvizStudio-Updater' }
@@ -21,7 +26,12 @@ try {
   exit 1
 }
 
-$LatestVersion = $Release.tag_name
+$LatestVersion = String($Release.tag_name).Trim()
+if ($LatestVersion -notmatch '^v?\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?$') {
+  Write-Host "Некорректный тег релиза: $LatestVersion" -ForegroundColor Red
+  exit 1
+}
+
 Write-Host "Последняя версия на GitHub: $LatestVersion"
 
 if (($LatestVersion -eq $CurrentVersion) -and (-not $Force)) {
@@ -30,10 +40,12 @@ if (($LatestVersion -eq $CurrentVersion) -and (-not $Force)) {
 }
 
 $Asset = $Release.assets | Where-Object { $_.name -like '*win-x64.zip' } | Select-Object -First 1
-if (-not $Asset) {
-  Write-Host "В релизе $LatestVersion не найден архив win-x64.zip." -ForegroundColor Red
+if (-not $Asset -or (-not $Asset.browser_download_url.StartsWith('https://github.com/'))) {
+  Write-Host "В релизе $LatestVersion не найден доверенный архив win-x64.zip." -ForegroundColor Red
   exit 1
 }
+
+$SumsAsset = $Release.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' } | Select-Object -First 1
 
 # Stop running portable node.exe from this directory if active
 $LocalNodePath = Join-Path $AppDir 'runtime\node.exe'
@@ -56,6 +68,30 @@ if (Test-Path $TempExtract) { Remove-Item $TempExtract -Recurse -Force }
 Write-Host "Скачиваем $($Asset.name)..." -ForegroundColor Cyan
 Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $TempZip -UseBasicParsing
 
+if ($SumsAsset -and $SumsAsset.browser_download_url.StartsWith('https://github.com/')) {
+  Write-Host "Проверяем контрольную сумму SHA256..." -ForegroundColor Cyan
+  $SumsText = (Invoke-WebRequest -Uri $SumsAsset.browser_download_url -UseBasicParsing).Content
+  if ($SumsText -is [byte[]]) {
+    $SumsText = [System.Text.Encoding]::UTF8.GetString($SumsText)
+  }
+  $ExpectedHash = $null
+  foreach ($Line in ($SumsText -split "`n")) {
+    if ($Line.Trim() -match '^([a-fA-F0-9]{64})\s+(.+)$') {
+      if ($Matches[2].Trim() -eq $Asset.name) {
+        $ExpectedHash = $Matches[1].ToLower()
+      }
+    }
+  }
+  if ($ExpectedHash) {
+    $ActualHash = (Get-FileHash -Path $TempZip -Algorithm SHA256).Hash.ToLower()
+    if ($ActualHash -ne $ExpectedHash) {
+      Remove-Item $TempZip -Force -ErrorAction SilentlyContinue
+      Write-Host "Ошибка проверки SHA256! Ожидалось $ExpectedHash, получено $ActualHash." -ForegroundColor Red
+      exit 1
+    }
+  }
+}
+
 Write-Host "Распаковываем обновление..." -ForegroundColor Cyan
 Expand-Archive -Path $TempZip -DestinationPath $TempExtract -Force
 
@@ -64,13 +100,23 @@ if (-not (Test-Path $SourceRoot)) {
   $SourceRoot = $TempExtract
 }
 
-# Update application directories while keeping data/ and config.env intact
+# Safe swap of application directories while keeping data/ and config.env intact
 foreach ($DirName in @('server', 'client', 'node_modules', 'quizzes')) {
   $SrcDir = Join-Path $SourceRoot $DirName
   $DstDir = Join-Path $AppDir $DirName
+  $BakDir = Join-Path $AppDir "$DirName.old"
   if (Test-Path $SrcDir) {
-    if (Test-Path $DstDir) { Remove-Item $DstDir -Recurse -Force }
-    Copy-Item -Path $SrcDir -Destination $DstDir -Recurse -Force
+    if (Test-Path $BakDir) { Remove-Item $BakDir -Recurse -Force }
+    if (Test-Path $DstDir) { Rename-Item -Path $DstDir -NewName "$DirName.old" }
+    try {
+      Copy-Item -Path $SrcDir -Destination $DstDir -Recurse -Force
+      if (Test-Path $BakDir) { Remove-Item $BakDir -Recurse -Force }
+    } catch {
+      if ((Test-Path $BakDir) -and (-not (Test-Path $DstDir))) {
+        Rename-Item -Path $BakDir -NewName $DirName
+      }
+      throw
+    }
   }
 }
 
@@ -82,7 +128,6 @@ if (Test-Path $SrcNode) {
   Copy-Item -Path $SrcNode -Destination (Join-Path $RuntimeDir 'node.exe') -Force
 }
 
-# Update root & helper files (excluding update.ps1 while running, copy via temp if present)
 foreach ($FileName in @('package.json', 'VERSION', 'README-PORTABLE.txt', 'start.bat', 'start-tunnel.bat', 'update.bat', 'allow-firewall.bat')) {
   $SrcFile = Join-Path $SourceRoot $FileName
   if (Test-Path $SrcFile) {
@@ -90,7 +135,7 @@ foreach ($FileName in @('package.json', 'VERSION', 'README-PORTABLE.txt', 'start
   }
 }
 
-foreach ($ScriptName in @('tunnel.ps1', 'config.env.example')) {
+foreach ($ScriptName in @('update.ps1', 'tunnel.ps1', 'config.env.example')) {
   $SrcScript = Join-Path $SourceRoot "portable\$ScriptName"
   if (Test-Path $SrcScript) {
     Copy-Item -Path $SrcScript -Destination (Join-Path $AppDir "portable\$ScriptName") -Force

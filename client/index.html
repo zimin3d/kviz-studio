@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="studio">
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -7,14 +7,30 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta name="theme-color" content="#12151C" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
     <title>Квиз-студия</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@500;600;700&display=swap"
-      rel="stylesheet"
-    />
+    <link rel="preload" href="/fonts/onest-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/fonts/fonts.css" />
+    <script>
+      (function () {
+        try {
+          var map = {
+            studio: { color: '#12151C', scheme: 'dark' },
+            newyear: { color: '#0D1917', scheme: 'dark' },
+            velvet: { color: '#171018', scheme: 'dark' },
+            arctic: { color: '#0D1521', scheme: 'dark' },
+            paper: { color: '#F4F0E6', scheme: 'light' }
+          };
+          var saved = localStorage.getItem('kviz_ui_theme') || 'studio';
+          var cfg = map[saved] ? saved : 'studio';
+          document.documentElement.dataset.theme = cfg;
+          document.documentElement.style.colorScheme = map[cfg].scheme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', map[cfg].color);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

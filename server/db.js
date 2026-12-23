@@ -61,6 +61,38 @@ function parseJsonSafe(str, fallback) {
   }
 }
 
+function sanitizeImageUrl(raw) {
+  const str = String(raw || '').trim().slice(0, 500);
+  if (!str) return '';
+  if (/^\/uploads\/[a-zA-Z0-9._-]+$/.test(str)) return str;
+  if (/^https:\/\/[^\s"'<>]+$/i.test(str)) return str;
+  return '';
+}
+
+const ORPHAN_GRACE_MS = 10 * 60 * 1000;
+
+export function cleanupOrphanUploads() {
+  try {
+    const used = new Set(
+      db
+        .prepare("SELECT DISTINCT image_url FROM questions WHERE image_url LIKE '/uploads/%'")
+        .all()
+        .map((r) => path.basename(r.image_url))
+    );
+    const now = Date.now();
+    for (const file of fs.readdirSync(UPLOADS_DIR)) {
+      if (used.has(file)) continue;
+      const fullPath = path.join(UPLOADS_DIR, file);
+      const stat = fs.statSync(fullPath);
+      if (stat.isFile() && now - stat.mtimeMs > ORPHAN_GRACE_MS) {
+        fs.unlinkSync(fullPath);
+      }
+    }
+  } catch {
+    // Non-fatal background cleanup
+  }
+}
+
 export function listQuizzes() {
   const rows = db
     .prepare(
@@ -122,10 +154,10 @@ export function getQuiz(id) {
 
 export function saveQuiz(payload) {
   const now = Date.now();
-  const id = payload.id && typeof payload.id === 'string' ? payload.id : crypto.randomUUID();
-  const title = (payload.title || 'Новый квиз').trim();
-  const description = (payload.description || '').trim();
-  const questions = Array.isArray(payload.questions) ? payload.questions : [];
+  const id = payload.id && typeof payload.id === 'string' ? payload.id.slice(0, 64) : crypto.randomUUID();
+  const title = String(payload.title || 'Новый квиз').trim().slice(0, 140) || 'Новый квиз';
+  const description = String(payload.description || '').trim().slice(0, 800);
+  const questions = Array.isArray(payload.questions) ? payload.questions.slice(0, 200) : [];
 
   const existing = db.prepare('SELECT id, created_at FROM quizzes WHERE id = ?').get(id);
 
@@ -152,11 +184,13 @@ export function saveQuiz(payload) {
     );
 
     questions.forEach((q, idx) => {
-      const qId = q.id && typeof q.id === 'string' ? q.id : crypto.randomUUID();
+      const qId = q.id && typeof q.id === 'string' ? q.id.slice(0, 64) : crypto.randomUUID();
       const type = ['single', 'multiple', 'text'].includes(q.type) ? q.type : 'single';
-      const options = Array.isArray(q.options) ? q.options : [];
-      const correct = Array.isArray(q.correct) ? q.correct : [];
-      const timeLimit = Math.max(5, Math.min(300, Number(q.timeLimit) || 30));
+      const options = Array.isArray(q.options)
+        ? q.options.slice(0, 8).map((o) => String(o || '').trim().slice(0, 240))
+        : [];
+      const correct = Array.isArray(q.correct) ? q.correct.slice(0, 20) : [];
+      const timeLimit = Math.max(5, Math.min(300, Number(q.timeLimit) || 45));
       const points = Math.max(10, Math.min(10000, Number(q.points) || 100));
 
       insertQ.run(
@@ -164,11 +198,11 @@ export function saveQuiz(payload) {
         id,
         idx,
         type,
-        (q.text || '').trim(),
-        (q.imageUrl || '').trim(),
+        String(q.text || '').trim().slice(0, 1200),
+        sanitizeImageUrl(q.imageUrl),
         JSON.stringify(options),
         JSON.stringify(correct),
-        (q.explanation || '').trim(),
+        String(q.explanation || '').trim().slice(0, 1200),
         timeLimit,
         points
       );
@@ -180,6 +214,7 @@ export function saveQuiz(payload) {
     throw err;
   }
 
+  cleanupOrphanUploads();
   return getQuiz(id);
 }
 
@@ -199,6 +234,7 @@ export function duplicateQuiz(id) {
 
 export function deleteQuiz(id) {
   const result = db.prepare('DELETE FROM quizzes WHERE id = ?').run(id);
+  cleanupOrphanUploads();
   return result.changes > 0;
 }
 
